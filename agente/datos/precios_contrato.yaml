@@ -1,0 +1,136 @@
+moneda: USD
+vigencia:
+  corte: "2025-01-01"
+  vigente: CT-SVP-2025
+  anterior: CT-SVP-2022
+listas:
+  CT-SVP-2025:
+    cita: "CT-SVP-2025 §2.1"
+    precios:
+      SVP-01:
+        descripcion: "Cambio de rodamientos del cigüeñal TX-350 (T-B-ROD)"
+        unidad: "precio cerrado"
+        precio: 1150
+        horas_incluidas: 16
+        cita: "CT-SVP-2025 §2.1"
+      SVP-02:
+        descripcion: "Alineación láser de acople y cambio de elastómero (T-B-ALI)"
+        unidad: "precio cerrado"
+        precio: 780
+        horas_incluidas: 5
+        cita: "CT-SVP-2025 §2.1"
+      SVP-03:
+        descripcion: "Análisis de vibraciones con colector (I-VIB)"
+        unidad: "por equipo medido"
+        precio: 320
+        horas_incluidas: 1
+        cita: "CT-SVP-2025 §2.1"
+      SVP-04:
+        descripcion: "Hora de técnico mecánico"
+        unidad: "hora"
+        precio: 68
+        horas_incluidas: null
+        cita: "CT-SVP-2025 §2.1"
+      SVP-05:
+        descripcion: "Hora de ayudante"
+        unidad: "hora"
+        precio: 45
+        horas_incluidas: null
+        cita: "CT-SVP-2025 §2.1"
+      SVP-06:
+        descripcion: "Movilización a planta (solo trabajos por hora)"
+        unidad: "por intervención"
+        precio: 180
+        horas_incluidas: null
+        cita: "CT-SVP-2025 §2.1"
+      SVP-07:
+        descripcion: "Guardia de emergencia fuera de horario"
+        unidad: "por llamado"
+        precio: 350
+        horas_incluidas: null
+        cita: "CT-SVP-2025 §2.1"
+  CT-SVP-2022:
+    cita: "CT-SVP-2025 §2.5"
+    precios:
+      SVP-01:
+        descripcion: "Cambio de rodamientos del cigüeñal TX-350 (T-B-ROD)"
+        unidad: "precio cerrado"
+        precio: 980
+        horas_incluidas: 16
+        cita: "CT-SVP-2025 §2.5"
+      SVP-02:
+        descripcion: "Alineación láser de acople y cambio de elastómero (T-B-ALI)"
+        unidad: "precio cerrado"
+        precio: 650
+        horas_incluidas: 5
+        cita: "CT-SVP-2025 §2.5"
+      SVP-03:
+        descripcion: "Análisis de vibraciones con colector (I-VIB)"
+        unidad: "por equipo medido"
+        precio: 280
+        horas_incluidas: 1
+        cita: "CT-SVP-2025 §2.5"
+      SVP-04:
+        descripcion: "Hora de técnico mecánico"
+        unidad: "hora"
+        precio: 55
+        horas_incluidas: null
+        cita: "CT-SVP-2025 §2.5"
+      SVP-05:
+        descripcion: "Hora de ayudante"
+        unidad: "hora"
+        precio: 38
+        horas_incluidas: null
+        cita: "CT-SVP-2025 §2.5"
+      SVP-06:
+        descripcion: "Movilización a planta"
+        unidad: "por intervención"
+        precio: 150
+        horas_incluidas: null
+        cita: "CT-SVP-2025 §2.5"
+      SVP-07:
+        descripcion: "Guardia de emergencia fuera de horario"
+        unidad: "por llamado"
+        precio: 300
+        horas_incluidas: null
+        cita: "CT-SVP-2025 §2.5"
+tareas:
+  T-B-ROD: SVP-01
+  T-B-ALI: SVP-02
+  I-VIB: SVP-03
+cantidades:
+  I-VIB:
+    por_tarea: 3
+    cita: "CT-SVP-2025 §2.4"
+reglas:
+  precio_cerrado:
+    incluye_movilizacion: true
+    cita: "CT-SVP-2025 §2.2"
+  horas_extra:
+    requiere_autorizacion_escrita: true
+    item: SVP-04
+    cita: "CT-SVP-2025 §2.2"
+  recargo_fuera_horario:
+    porcentaje: 50
+    solo_a_pedido_operadora: true
+    cita: "CT-SVP-2025 §2.3"
+  movilizacion:
+    item: SVP-06
+    solo_trabajos_por_hora: true
+    cita: "CT-SVP-2025 §2.2"
+  repuestos:
+    sumar_al_monto_habilita: false
+    porcentaje_costo: 10
+    cita: "CT-SVP-2025 §4.2"
+repuestos_costo:
+  TX-EMP-KIT: {costo_usd: 420, cita: "datos/materiales.yaml:8"}
+  TX-VAL-KIT: {costo_usd: 1900, cita: "datos/materiales.yaml:9"}
+  TX-ROD-CIG: {costo_usd: 2650, cita: "datos/materiales.yaml:10"}
+  TX-SELLO-CAR: {costo_usd: 310, cita: "datos/materiales.yaml:11"}
+  ACE-ISO220: {costo_usd: 9, cita: "datos/materiales.yaml:12"}
+  COR-5V-1800: {costo_usd: 65, cita: "datos/materiales.yaml:13"}
+  ACO-ELAST-90: {costo_usd: 150, cita: "datos/materiales.yaml:14"}
+  FC-CART-25: {costo_usd: 14, cita: "datos/materiales.yaml:15"}
+  FC-CART-10: {costo_usd: 17, cita: "datos/materiales.yaml:16"}
+  FC-JUNTA-TAPA: {costo_usd: 85, cita: "datos/materiales.yaml:17"}
+  INS-TRANS-P: {costo_usd: 980, cita: "datos/materiales.yaml:18"}

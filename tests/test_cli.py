@@ -9,20 +9,23 @@ from unittest.mock import patch
 from planta_contrato import EstadoOrden, OrdenSistema, Topicos
 
 from sistema import cli
+from sistema.repositorio_habilitas import RepositorioHabilitasMemoria
 from sistema.repositorio_ordenes import ErrorPersistenciaOrden
 
 
 TS = datetime(2026, 11, 19, 12, 0, tzinfo=timezone.utc)
 
 
-def orden(estado: EstadoOrden, ejecutor: str = "propio") -> OrdenSistema:
+def orden(
+    estado: EstadoOrden, ejecutor: str = "propio", tareas: list[str] | None = None
+) -> OrdenSistema:
     return OrdenSistema(
         id="O-1",
         ts=TS,
         estado=estado,
         equipo="B-101",
         evento_ids=["E-1"],
-        tareas=["T-B-ACE"],
+        tareas=tareas if tareas is not None else ["T-B-ACE"],
         detiene_equipo=False,
         reduce_inyeccion=False,
         ejecutor=ejecutor,
@@ -149,31 +152,24 @@ class TestCli(unittest.TestCase):
                 cliente=ClienteFalso(),
             )
 
-    def test_certificar_con_habilita_y_monto(self):
+    def test_certificar_calcula_monto_y_numero(self):
         repositorio = RepositorioOrdenesFalso(
-            orden(EstadoOrden.ejecutada, ejecutor="contratista")
+            orden(EstadoOrden.ejecutada, ejecutor="contratista", tareas=["T-B-ROD"])
         )
         cliente = ClienteFalso()
+        habilitas = RepositorioHabilitasMemoria()
 
         codigo = cli.main(
-            [
-                "certificar",
-                "O-1",
-                "--por",
-                "LICETTE",
-                "--habilita",
-                "HAB-2026-0001",
-                "--monto",
-                "3800",
-            ],
+            ["certificar", "O-1", "--por", "LICETTE"],
             repositorio=repositorio,
             cliente=cliente,
+            repositorio_habilitas=habilitas,
         )
 
         self.assertEqual(codigo, 0)
         self.assertIs(repositorio.orden.estado, EstadoOrden.certificada)
-        self.assertEqual(repositorio.orden.habilita, "HAB-2026-0001")
-        self.assertEqual(repositorio.orden.monto_habilita_usd, 3800)
+        self.assertEqual(repositorio.orden.habilita, "HAB-2026-0013")
+        self.assertEqual(repositorio.orden.monto_habilita_usd, 1150)
 
     def test_cliente_mqtt_propio_usa_sufijo_cli(self):
         repositorio = RepositorioOrdenesFalso(orden(EstadoOrden.ejecutada))
@@ -200,7 +196,7 @@ class TestCli(unittest.TestCase):
                 "certificar",
                 EstadoOrden.ejecutada,
                 "contratista",
-                ("--habilita", "HAB-2026-0001", "--monto", "100"),
+                (),
             ),
             (
                 "observar",
@@ -212,12 +208,14 @@ class TestCli(unittest.TestCase):
         error = ErrorPersistenciaOrden("publicar orden", RuntimeError("fallo"))
         for comando, estado, ejecutor, extra in casos:
             with self.subTest(comando=comando):
-                repositorio = RepositorioOrdenesFalso(orden(estado, ejecutor))
+                tareas = ["T-B-ROD"] if comando == "certificar" else None
+                repositorio = RepositorioOrdenesFalso(orden(estado, ejecutor, tareas))
                 with patch("sistema.cli.publicar_orden", side_effect=error) as publicar:
                     codigo = cli.main(
                         [comando, "O-1", "--por", "LICETTE", *extra],
                         repositorio=repositorio,
                         cliente=ClienteFalso(),
+                        repositorio_habilitas=RepositorioHabilitasMemoria(),
                     )
                 self.assertEqual(codigo, 1)
                 self.assertEqual(publicar.call_count, 1)

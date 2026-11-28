@@ -71,9 +71,28 @@ interrumpan llamadas en vuelo.
 
 ## Límites de habilitación y visión
 
-- Certificación/habilitación: `certificar` valida el formato `HAB-AAAA-NNNN` y
-  monto positivo, pero no obtiene el monto desde CT-SVP-2025: ese dato queda
-  pendiente. La certificación G3 se revisa a mano.
+- Certificación/habilitación: `certificar` calcula el monto desde
+  `agente/datos/precios_contrato.yaml` con la lista vigente a `fecha_inicio` y
+  asigna el número con `repositorio_habilitas`. `--habilita` y `--monto` son
+  opcionales; si se pasan, solo se validan contra el cálculo. La certificación
+  G3 se revisa a mano.
+- `fecha_inicio` de órdenes vivas: `ordenes` guarda solo el payload actual y
+  `actualizado_ts`, sin fecha de primera publicación. Hoy se usa `orden.ts` y
+  `habilita --inicio` permite corregirlo explícitamente.
+- Numeración: secuencia `habilita_numero_seq` (default 13, continúa después de
+  `HAB-2026-0012`) y asignación idempotente por `orden_id` en transacción
+  propia; no comparte la transacción con el cambio de estado.
+- `habilita` toma del último `cierres.parte` procesado las horas declaradas
+  (`horas`) y los repuestos declarados (`repuestos`). No existe registro de
+  ingreso/egreso ni autorización escrita de horas: si faltan, las horas sobre
+  las incluidas se informan como aviso `horas_no_verificables`, sin monto ni
+  descuento, nunca como `horas_no_autorizadas`. Con registro de ingreso que
+  confirma las horas declaradas no hay aviso; si el registro es menor, se
+  descuentan `horas_no_autorizadas`.
+- No hay canal para movilización, recargo por fuera de horario, equipos
+  declarados de más, lista declarada ni repuestos provistos por la operadora.
+  Esos datos solo entran como banderas explícitas en `calcular_habilita`; no se
+  deducen del texto de las diferencias ni de `REPUESTO_NO_RESERVADO`.
 - Visión: las fotos no se descargan ni se asocian a una fila del parte; no hay
   modelo de visión. La URL de la foto se incluye en `observacion` para el aviso
   S1, sin análisis de imagen.
@@ -82,11 +101,17 @@ interrumpan llamadas en vuelo.
 
 - `Observada` no tiene salientes: no se implementó responder la observación ni
   volver a certificar desde ese estado.
-- `certificar` no calcula el monto: la CLI recibe `--habilita` y `--monto`;
-  `transicionar` valida el formato `HAB-AAAA-NNNN` y que el monto sea mayor que
-  cero, pero no consulta la lista de precios CT-SVP-2025.
+- `certificar` calcula el monto y el número; `transicionar` sigue validando el
+  formato `HAB-AAAA-NNNN` y que el monto sea positivo. La lista de precios
+  vigente se elige por `fecha_inicio` (corte 2025-01-01), no por la fecha del
+  cierre.
 - `--por NOMBRE` es obligatorio y se escribe en el log de la CLI. No hay
   autenticación, autorización por rol ni bitácora persistente del operador.
+- `observar --desde-habilita` genera el motivo desde las exclusiones calculadas
+  y enumera motivo, monto y detalle más el total. Los avisos van en una sección
+  aparte, rotulada "no verificable, no se descuenta", y no suman al total. Un
+  `--motivo` manual no vacío tiene prioridad. Sin monto declarado persistido,
+  el total indica "declarado no informado".
 - La CLI no tiene timeout propio: solo consulta el deadline cooperativo antes de
   publicar. No abre un temporizador porque opera una única orden ya cargada y
   una interrupción en medio de la escritura dejaría un estado ambiguo.

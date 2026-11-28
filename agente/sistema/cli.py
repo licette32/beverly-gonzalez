@@ -5,9 +5,20 @@ import json
 import logging
 import sys
 import time
+from typing import Any
+
+from planta_contrato import EstadoOrden
 
 from sistema.config import MQTT_HOST, MQTT_PORT, POSTGRES_DSN, SISTEMA
 from sistema.control_flujo import ControlProceso
+from sistema.habilita import (
+    ErrorHabilita,
+    ROTULO_AVISOS,
+    calcular_habilita,
+    fecha_de_inicio,
+    fecha_inicio_orden,
+    motivo_sugerido,
+)
 from sistema.mqtt import ClienteMQTT
 from sistema.ordenes import ErrorEstadoEsperado, publicar_orden
 from sistema.repositorio_cierres import RepositorioCierresPostgres
@@ -18,11 +29,16 @@ from sistema.repositorio_decisiones import (
     correlation_de_orden,
     registrar_directo,
 )
+from sistema.repositorio_habilitas import (
+    ErrorHabilitaNumero,
+    RepositorioHabilitasPostgres,
+    numero_habilita,
+)
 from sistema.repositorio_ordenes import (
     ErrorPersistenciaOrden,
     RepositorioOrdenesPostgres,
 )
-from sistema.transiciones import Accion, ErrorTransicion, transicionar
+from sistema.transiciones import Accion, ErrorTransicion, transicionar, validar_accion
 
 log = logging.getLogger(__name__)
 
@@ -33,6 +49,33 @@ ACCIONES = {
     "certificar": Accion.certificar,
     "observar": Accion.observar,
 }
+
+
+def _banderas_de_cierres(
+    orden_id: str, repositorio_cierres: Any | None
+) -> tuple[dict[str, object], str, dict[str, object]]:
+    banderas: dict[str, object] = {}
+    fuente = "sin cierre procesado"
+    datos: dict[str, object] = {}
+    if repositorio_cierres is None:
+        return banderas, fuente, datos
+    try:
+        filas = repositorio_cierres.listar_por_orden(orden_id)
+    except Exception as exc:
+        print(f"no se pudieron leer los cierres: {exc}", file=sys.stderr)
+        return banderas, fuente, datos
+    parte = next(
+        (fila.parte for fila in reversed(filas) if getattr(fila, "parte", None)),
+        None,
+    )
+    if not parte:
+        return banderas, fuente, datos
+    repuestos = parte.get("repuestos") or []
+    horas = parte.get("horas")
+    banderas["repuestos_declarados"] = repuestos
+    if horas is not None:
+        banderas["horas_declaradas"] = horas
+    return banderas, "cierres.parte", {"horas": horas, "repuestos": repuestos}
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -48,12 +91,18 @@ def _parser() -> argparse.ArgumentParser:
     subcomandos.add_parser("cerrar", parents=[comun]).add_argument("orden_id")
     certificar = subcomandos.add_parser("certificar", parents=[comun])
     certificar.add_argument("orden_id")
-    certificar.add_argument("--habilita", required=True)
-    certificar.add_argument("--monto", required=True, type=float)
+    certificar.add_argument("--habilita")
+    certificar.add_argument("--monto", type=float)
+    certificar.add_argument("--inicio")
     observar = subcomandos.add_parser("observar", parents=[comun])
     observar.add_argument("orden_id")
-    observar.add_argument("--motivo", required=True)
+    observar.add_argument("--motivo")
+    observar.add_argument("--desde-habilita", action="store_true")
     subcomandos.add_parser("cierre").add_argument("orden_id")
+    habilita = subcomandos.add_parser("habilita")
+    habilita.add_argument("orden_id")
+    habilita.add_argument("--declarado", type=float)
+    habilita.add_argument("--inicio")
     return parser
 
 
@@ -63,13 +112,19 @@ def main(
     cliente=None,
     repositorio_cierres=None,
     registro: RegistroDecisiones | None = None,
+    repositorio_habilitas=None,
 ) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
     if registro is None and POSTGRES_DSN:
         registro = RepositorioDecisionesPostgres(POSTGRES_DSN)
-    if args.comando != "cierre" and not args.por:
+    if args.comando not in {"cierre", "habilita"} and not args.por:
         parser.error("--por es obligatorio")
+    if args.comando == "observar" and not (
+        getattr(args, "motivo", None) or getattr(args, "desde_habilita", False)
+    ):
+        print("observar requiere --motivo o --desde-habilita", file=sys.stderr)
+        return 1
     log.info(
         "cli comando=%s orden=%s por=%s",
         args.comando,
@@ -107,6 +162,55 @@ def main(
             print("POSTGRES_DSN no configurado", file=sys.stderr)
             return 1
         repositorio = RepositorioOrdenesPostgres(POSTGRES_DSN)
+    if (
+        args.comando in {"habilita", "observar"}
+        and repositorio_cierres is None
+        and POSTGRES_DSN
+    ):
+        repositorio_cierres = RepositorioCierresPostgres(POSTGRES_DSN)
+
+    if args.comando == "habilita":
+        leida = repositorio.obtener(args.orden_id)
+        if leida is None:
+            print(f"orden {args.orden_id} no encontrada", file=sys.stderr)
+            return 1
+        banderas, fuente_exclusiones, datos_declarados = _banderas_de_cierres(
+            args.orden_id, repositorio_cierres
+        )
+        try:
+            inicio = (
+                fecha_de_inicio(args.inicio)
+                if args.inicio
+                else fecha_inicio_orden(leida, repositorio)
+            )
+            resultado = calcular_habilita(leida, inicio, **banderas)
+        except ErrorHabilita as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        declarado = args.declarado
+        print(
+            json.dumps(
+                {
+                    "orden_id": leida.id,
+                    "estado": leida.estado.value,
+                    "fecha_inicio": inicio.isoformat(),
+                    "lista_aplicada": resultado.lista_aplicada,
+                    "items_aplicados": list(resultado.items_aplicados),
+                    "monto": resultado.monto,
+                    "desglose": list(resultado.desglose),
+                    "exclusiones": list(resultado.exclusiones),
+                    "avisos": list(resultado.avisos),
+                    "rotulo_avisos": ROTULO_AVISOS,
+                    "fuente_exclusiones": fuente_exclusiones,
+                    "datos_declarados": datos_declarados,
+                    "declarado": declarado,
+                    "motivo_sugerido": motivo_sugerido(resultado, declarado),
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+        )
+        return 0
 
     inicio = time.perf_counter()
     propio = cliente is None
@@ -125,14 +229,62 @@ def main(
             return 1
         correlation_id = correlation_de_orden(leida)
         control = ControlProceso(correlation_id, registro)
+        habilita = getattr(args, "habilita", None)
+        monto = getattr(args, "monto", None)
+        motivo = getattr(args, "motivo", None)
+
+        if args.comando == "observar" and not motivo and args.desde_habilita:
+            banderas, _, _ = _banderas_de_cierres(args.orden_id, repositorio_cierres)
+            try:
+                fecha_inicio = fecha_inicio_orden(leida, repositorio)
+                resultado = calcular_habilita(leida, fecha_inicio, **banderas)
+            except ErrorHabilita as exc:
+                print(str(exc), file=sys.stderr)
+                return 1
+            motivo = motivo_sugerido(resultado, None)
+
+        if args.comando == "certificar":
+            try:
+                validar_accion(leida, Accion.certificar, EstadoOrden.certificada)
+                fecha_inicio = (
+                    fecha_de_inicio(args.inicio)
+                    if args.inicio
+                    else fecha_inicio_orden(leida, repositorio)
+                )
+                resultado = calcular_habilita(leida, fecha_inicio)
+                if monto is not None and abs(monto - resultado.monto) > 0.005:
+                    print(
+                        f"monto declarado {monto:.2f} difiere del calculado "
+                        f"{resultado.monto:.2f}; se usa el calculado",
+                        file=sys.stderr,
+                    )
+                    return 1
+                if repositorio_habilitas is None:
+                    if not POSTGRES_DSN:
+                        print("POSTGRES_DSN no configurado", file=sys.stderr)
+                        return 1
+                    repositorio_habilitas = RepositorioHabilitasPostgres(POSTGRES_DSN)
+                numero = repositorio_habilitas.asignar(leida.id, leida.ts.year)
+                asignado = numero_habilita(numero, leida.ts.year)
+                if habilita is not None and habilita != asignado:
+                    print(
+                        f"el número de habilita lo asigna el sistema: {asignado}",
+                        file=sys.stderr,
+                    )
+                    return 1
+                habilita = asignado
+                monto = resultado.monto
+            except (ErrorTransicion, ErrorHabilita, ErrorHabilitaNumero) as exc:
+                print(str(exc), file=sys.stderr)
+                return 1
 
         try:
             nueva = transicionar(
                 leida,
                 ACCIONES[args.comando],
-                motivo=getattr(args, "motivo", None),
-                habilita=getattr(args, "habilita", None),
-                monto_habilita_usd=getattr(args, "monto", None),
+                motivo=motivo,
+                habilita=habilita,
+                monto_habilita_usd=monto,
             )
             if control.verificar("cli:publicar"):
                 print("se agotó el tiempo antes de publicar", file=sys.stderr)
@@ -153,9 +305,6 @@ def main(
 
         estado = publicada.estado if publicada is not None else nueva.estado
         argumentos: dict[str, object] = {"len_por": len(args.por)}
-        motivo = getattr(args, "motivo", None)
-        habilita = getattr(args, "habilita", None)
-        monto = getattr(args, "monto", None)
         if motivo is not None:
             argumentos["len_motivo"] = len(motivo)
         if habilita is not None:

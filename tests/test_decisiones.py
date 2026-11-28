@@ -23,6 +23,7 @@ from sistema.repositorio_decisiones import (
     argumentos_manuales_buscar,
     registrar_manuales_buscar,
 )
+from sistema.repositorio_habilitas import RepositorioHabilitasMemoria
 from sistema.tools import StockItem
 from test_ordenes import evento_sensor
 
@@ -65,14 +66,19 @@ def causa_orden() -> Causa:
     )
 
 
-def orden(estado: EstadoOrden, evento_id: str = "E-1", ejecutor: str = "propio") -> OrdenSistema:
+def orden(
+    estado: EstadoOrden,
+    evento_id: str = "E-1",
+    ejecutor: str = "propio",
+    tareas: list[str] | None = None,
+) -> OrdenSistema:
     return OrdenSistema(
         id="O-1",
         ts=TS,
         estado=estado,
         equipo="B-101",
         evento_ids=[evento_id],
-        tareas=["T-B-ACE"],
+        tareas=tareas if tareas is not None else ["T-B-ACE"],
         detiene_equipo=False,
         reduce_inyeccion=False,
         ejecutor=ejecutor,
@@ -362,7 +368,11 @@ class TestPublicacionYCierreConRegistro(unittest.TestCase):
     def test_cierre_y_certificacion_comparten_correlation(self):
         registro = RegistroDecisionesMemoria()
         repositorio = RepositorioOrdenesFalso(
-            orden(EstadoOrden.aprobada, ejecutor="contratista")
+            orden(
+                EstadoOrden.aprobada,
+                ejecutor="contratista",
+                tareas=["T-B-ROD"],
+            )
         )
         cliente = ClienteFalso()
 
@@ -370,19 +380,11 @@ class TestPublicacionYCierreConRegistro(unittest.TestCase):
             nota_cierre(), repositorio, cliente.publicar, registro=registro
         )
         codigo = cli_main(
-            [
-                "certificar",
-                "O-1",
-                "--por",
-                "LICETTE",
-                "--habilita",
-                "HAB-2026-0001",
-                "--monto",
-                "100",
-            ],
+            ["certificar", "O-1", "--por", "LICETTE"],
             repositorio=repositorio,
             cliente=cliente,
             registro=registro,
+            repositorio_habilitas=RepositorioHabilitasMemoria(),
         )
 
         self.assertEqual(codigo, 0)
@@ -400,14 +402,7 @@ class TestPublicacionYCierreConRegistro(unittest.TestCase):
             (
                 "certificar",
                 EstadoOrden.ejecutada,
-                [
-                    "--por",
-                    "LICETTE",
-                    "--habilita",
-                    "HAB-2026-0001",
-                    "--monto",
-                    "100",
-                ],
+                ["--por", "LICETTE"],
             ),
             (
                 "observar",
@@ -418,14 +413,16 @@ class TestPublicacionYCierreConRegistro(unittest.TestCase):
         for comando, estado, opciones in casos:
             with self.subTest(comando=comando):
                 registro = RegistroDecisionesMemoria()
+                tareas = ["T-B-ROD"] if comando == "certificar" else None
                 repositorio = RepositorioOrdenesFalso(
-                    orden(estado, ejecutor="contratista")
+                    orden(estado, ejecutor="contratista", tareas=tareas)
                 )
                 codigo = cli_main(
                     [comando, "O-1", *opciones],
                     repositorio=repositorio,
                     cliente=ClienteFalso(),
                     registro=registro,
+                    repositorio_habilitas=RepositorioHabilitasMemoria(),
                 )
 
                 filas = registro.listar("E-1")
