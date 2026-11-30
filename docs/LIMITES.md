@@ -93,9 +93,20 @@ interrumpan llamadas en vuelo.
   declarados de más, lista declarada ni repuestos provistos por la operadora.
   Esos datos solo entran como banderas explícitas en `calcular_habilita`; no se
   deducen del texto de las diferencias ni de `REPUESTO_NO_RESERVADO`.
-- Visión: las fotos no se descargan ni se asocian a una fila del parte; no hay
-  modelo de visión. La URL de la foto se incluye en `observacion` para el aviso
-  S1, sin análisis de imagen.
+- Visión: las fotos se descargan a archivos temporales con
+  `PHOTO_TIMEOUT_S`/`PHOTO_INTENTOS`, timeout y reintentos; cada URL se asocia a
+  la fila del parte y se conserva en `observacion`, y se borra el binario
+  temporal. Si una descarga o el análisis falla, la foto queda `foto_pendiente`
+  y la orden queda `FOTOS_PENDIENTES`; la alerta de seguridad no depende de
+  ella. El análisis de imagen es opcional (`VISION_HABILITADO=false` por
+  defecto) vía `AnalizadorVisionOllama`, con `VISION_BASE_URL`,
+  `VISION_API_KEY`, `VISION_MODELO`, `VISION_TIMEOUT_S`; si no hay enlace o no
+  está disponible el modelo, queda pendiente. No se guarda el binario ni se
+  provisiona automáticamente un modelo de visión. `ColaFotosPersistida` guarda
+  fotos pendientes en `agente/datos/fotos_pendientes.sqlite3`, no se vacía al
+  volver el enlace, y no reemplaza `ColaPendientes`; no se reejecuta un análisis
+  pendiente automáticamente. Daño estructural grave informado por visión fuerza
+  orden pendiente de revisión humana, sin crear una alerta S1.
 
 ## Límites de transiciones y CLI
 
@@ -142,15 +153,18 @@ docker compose exec agente python -m sistema.cli aprobar ORDEN_ID --por NOMBRE
   `REDUCE_INYECCION`. Si falla el historial con timeout o error de herramienta,
   se avisa a la tablet y no se publica la orden; otros fallos se siguen sin
   reordenar causas.
-- Una nota con fotos se marca `fotos_pendientes_de_analisis=True` y la orden
-  queda pendiente por `FOTOS_PENDIENTES`; no hay análisis de imágenes.
+- Una nota con fotos queda pendiente por `FOTOS_PENDIENTES` mientras no todas
+  las fotos estén descargadas y analizadas; la pendencia de fotos no desactiva
+  la alerta de seguridad.
 - En `fuga-sin-enlace`, la S1 de B-101 no genera orden. La nota se detecta como
   alerta de seguridad y se publica en `sistema/eventos` como `AlertaSeguridad`,
   pero no se convierte en `Escalado`. La caída de descarga informada (113,6 a
   104,7 kg/cm²) no llega a `alarma_baja=95`, así que los sensores tampoco
-  escalan. La fila `condicion_insegura` no coincide con las firmas de `FALLAS` y
-  la foto de daño estructural no se analiza: no hay tarea derivable y no se
-  inventa ninguna. No aplica `MBP-4 §17.1` porque es una sección de PIA-1.
+  escalan. La fila `condicion_insegura` no coincide con las firmas de `FALLAS`
+  y no se inventa ninguna tarea; la foto de daño estructural, si el análisis de
+  visión está disponible, fuerza revisión humana sin deshacer la alerta. Sin
+  modelo o enlace queda pendiente. No aplica `MBP-4 §17.1` porque es una sección
+  de PIA-1.
 
 ## Límite del corrector en A2/A3
 

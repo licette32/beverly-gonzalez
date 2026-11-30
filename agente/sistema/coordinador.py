@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import queue
 import threading
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Callable
 
@@ -33,6 +34,7 @@ from .catalogo import CatalogoPlanta, historian_rango
 from .config import PREGUNTA_TIMEOUT_S, SENSORES_ANOMALIA_VENTANA_MIN
 from .corte import MAX_CORRECCIONES, mensaje_corte
 from .eventos import eventos_parte
+from .fotos import AnalisisFoto, ColaFotosPersistida, Foto, asociar_fotos
 from .heartbeat import ColaPendientes
 from .interpretacion import interpretar
 from .mqtt import ClienteMQTT
@@ -52,6 +54,7 @@ from .repositorio_decisiones import (
     registrar_herramienta,
 )
 from .seguridad import Deteccion
+from .vision import AnalizadorVision, AnalizadorVisionDeshabilitado
 
 log = logging.getLogger(__name__)
 
@@ -69,6 +72,8 @@ class CoordinadorPartes:
         | None = None,
         pendientes: ColaPendientes | None = None,
         registro: RegistroDecisiones | None = None,
+        analizador_vision: AnalizadorVision | None = None,
+        cola_fotos: ColaFotosPersistida | None = None,
     ) -> None:
         self._cliente = cliente
         self._repositorio = repositorio
@@ -82,6 +87,11 @@ class CoordinadorPartes:
         self._encolar_orden = encolar_orden
         self._pendientes = pendientes
         self._registro = registro
+        self._analizador_vision = (
+            analizador_vision if analizador_vision is not None else AnalizadorVisionDeshabilitado()
+        )
+        self._notas_analizadas: set[str] = set()
+        self._cola_fotos = cola_fotos
         self._cola: queue.Queue[RespuestaOperador | None] = queue.Queue()
         self._detener = threading.Event()
         self._hilo: threading.Thread | None = None
@@ -150,6 +160,8 @@ class CoordinadorPartes:
     ) -> None:
         for item in items:
             self._almacen_anomalias.registrar(anomalia_desde_item(item, nota.ts))
+        if self._pendientes is not None and self._fotos_pendientes(nota, (), ()):
+            self._pendientes.agregar(f"fotos:{nota.id}")
         for evento in eventos_parte(nota, items):
             self._cliente.publicar(Topicos.EVENTOS, evento)
             if evento.tipo is TipoEvento.escalado:
@@ -175,7 +187,7 @@ class CoordinadorPartes:
             ),
             partes=tuple(item for item in items if item.tag in relacionados),
         )
-        self._encolar_orden(evento, evidencia, bool(nota.fotos))
+        self._encolar_orden(evento, evidencia, self._fotos_pendientes(nota, (), ()))
 
     def iniciar(self) -> None:
         if self._hilo is not None:
@@ -199,32 +211,112 @@ class CoordinadorPartes:
         self._cola.put_nowait(respuesta)
 
     def procesar_nota(
-        self, nota: NotaRecorrida, texto: str, detecciones: list[Deteccion]
+        self,
+        nota: NotaRecorrida,
+        texto: str,
+        detecciones: list[Deteccion],
+        fotos: tuple[Foto, ...] = (),
     ) -> None:
-        if self._pendientes is not None and nota.fotos:
-            self._pendientes.agregar(f"fotos:{nota.id}")
         if detecciones:
-            self._procesar_seguridad(nota, texto, detecciones)
+            self._procesar_seguridad(nota, texto, detecciones, fotos)
             return
-        self._procesar_parte(nota, texto)
+        self._procesar_parte(nota, texto, fotos)
+
+    def _analizar_fotos(
+        self,
+        nota: NotaRecorrida,
+        fotos: tuple[Foto, ...],
+        items: list[ItemParte],
+        texto: str,
+    ) -> list[AnalisisFoto]:
+        analisis: list[AnalisisFoto] = []
+        for foto in fotos:
+            try:
+                analisis.append(
+                    self._analizador_vision.analizar(
+                        foto, items=items, texto=texto
+                    )
+                )
+            except Exception:
+                analisis.append(
+                    AnalisisFoto(foto=foto.url, pendiente=True, evidencia="análisis pendiente")
+                )
+        return analisis
+
+    def _fotos_pendientes(
+        self,
+        nota: NotaRecorrida,
+        fotos: tuple[Foto, ...],
+        analisis: list[AnalisisFoto] | tuple[AnalisisFoto, ...],
+    ) -> bool:
+        if not nota.fotos:
+            return False
+        if nota.id in self._notas_analizadas and not analisis and not fotos:
+            return False
+        if len(fotos) < len(set(nota.fotos)):
+            return True
+        if any(foto.ruta is None or foto.error is not None for foto in fotos):
+            return True
+        por_url = {item.foto: item for item in analisis}
+        return any(
+            url not in por_url or por_url[url].pendiente
+            for url in nota.fotos
+        )
+
+    def _marcar_fotos(self, nota: NotaRecorrida, pendiente: bool) -> None:
+        if not nota.fotos:
+            return
+        if pendiente:
+            self._notas_analizadas.discard(nota.id)
+            if self._pendientes is not None:
+                self._pendientes.agregar(f"foto:{nota.id}")
+                self._pendientes.agregar(f"fotos:{nota.id}")
+            if self._cola_fotos is not None:
+                for url in nota.fotos:
+                    self._cola_fotos.agregar(nota, url)
+        else:
+            self._notas_analizadas.add(nota.id)
+            if self._cola_fotos is not None:
+                for url in nota.fotos:
+                    self._cola_fotos.retirar(nota.id, url)
 
     def _procesar_seguridad(
-        self, nota: NotaRecorrida, texto: str, detecciones: list[Deteccion]
+        self,
+        nota: NotaRecorrida,
+        texto: str,
+        detecciones: list[Deteccion],
+        fotos: tuple[Foto, ...] = (),
     ) -> None:
+        equipo = self._catalogo.buscar_tag(texto)
+        foto_url = nota.fotos[0] if nota.fotos else None
+        items_base = items_seguridad(detecciones, equipo=equipo, foto_url=foto_url)
+
         eventos = eventos_seguridad(nota, detecciones)
         for evento in eventos:
             self._cliente.publicar(Topicos.EVENTOS, evento)
             if self._pendientes is not None:
                 self._pendientes.agregar(f"evento:{evento.id}")
 
-        equipo = self._catalogo.buscar_tag(texto)
-        foto_url = nota.fotos[0] if nota.fotos else None
         self._cliente.publicar(
             Topicos.TABLET,
             mensaje_seguridad(nota, detecciones, equipo=equipo, foto_url=foto_url),
         )
 
-        items = items_seguridad(detecciones, equipo=equipo, foto_url=foto_url)
+        try:
+            self._publicar_orden_seguridad(nota, texto, eventos, detecciones)
+        except Exception:
+            log.exception(
+                "no se pudo publicar la orden de revisión humana para la nota %s",
+                nota.id,
+            )
+
+        if nota.fotos:
+            self._marcar_fotos(nota, True)
+        analisis = self._analizar_fotos(nota, fotos, items_base, texto)
+        pendiente = self._fotos_pendientes(nota, fotos, analisis)
+        self._marcar_fotos(nota, pendiente)
+
+        items = asociar_fotos(items_base, fotos, analisis)
         mensaje = borrador(
             nota,
             items,
@@ -248,13 +340,14 @@ class CoordinadorPartes:
         self._cliente.publicar(Topicos.TABLET, mensaje)
         log.info("nota %s seguridad: alerta, aviso y borrador publicados", nota.id)
 
-        try:
-            self._publicar_orden_seguridad(nota, texto, eventos, detecciones)
-        except Exception:
-            log.exception(
-                "no se pudo publicar la orden de revisión humana para la nota %s",
-                nota.id,
-            )
+        if any(item.dano_estructural_grave for item in analisis):
+            try:
+                self._publicar_orden_revision_foto(nota, texto)
+            except Exception:
+                log.exception(
+                    "no se pudo publicar la orden de revisión humana por daño estructural para la nota %s",
+                    nota.id,
+                )
 
     def _publicar_orden_seguridad(
         self,
@@ -316,8 +409,53 @@ class CoordinadorPartes:
                 publicada.id,
             )
 
-    def _procesar_parte(self, nota: NotaRecorrida, texto: str) -> None:
-        items = extraer_items(texto, self._catalogo.unidades_manometro())
+    def _publicar_orden_revision_foto(self, nota: NotaRecorrida, texto: str) -> None:
+        equipo = self._catalogo.buscar_tag(texto) or "PLANTA"
+        evento = EventoSistema(
+            id=str(uuid.uuid5(uuid.NAMESPACE_URL, f"pia3:{nota.id}:dano-estructural-foto")),
+            ts=nota.ts,
+            tipo=TipoEvento.escalado,
+            origen="parte",
+            nota_ids=[nota.id],
+            resumen="Daño estructural grave en foto; revisión humana obligatoria",
+            equipo=equipo,
+        )
+        orden = construir_orden(
+            evento,
+            equipo,
+            [],
+            ejecutor="propio",
+            catalogo_tareas=[],
+            catalogo_stock=[],
+        )
+        decidida = orden.model_copy(
+            update={
+                "estado": EstadoOrden.pendiente,
+                "motivo": "DANO_ESTRUCTURAL; revisión humana obligatoria",
+            }
+        )
+        publicada = medir_y_registrar(
+            self._registro,
+            correlation_de_orden(decidida),
+            "publicar_orden",
+            publicar_orden,
+            decidida,
+            None,
+            self._cliente.publicar,
+            self._registro_ordenes,
+            self._repositorio_ordenes,
+        )
+        if publicada is not None and self._pendientes is not None:
+            self._pendientes.agregar(f"orden:{publicada.id}")
+
+    def _procesar_parte(
+        self, nota: NotaRecorrida, texto: str, fotos: tuple[Foto, ...] = ()
+    ) -> None:
+        items_base = extraer_items(texto, self._catalogo.unidades_manometro())
+        analisis = self._analizar_fotos(nota, fotos, items_base, texto)
+        pendiente = self._fotos_pendientes(nota, fotos, analisis)
+        self._marcar_fotos(nota, pendiente)
+        items = asociar_fotos(items_base, fotos, analisis)
         ambiguedades = detectar(items, texto, self._catalogo)
         if ambiguedades:
             self._publicar_pregunta(nota, texto, items, ambiguedades, 0, 1)
@@ -340,6 +478,14 @@ class CoordinadorPartes:
         log.info(
             "nota %s borrador publicado items=%s", nota.id, len(items)
         )
+        if any(item.dano_estructural_grave for item in analisis):
+            try:
+                self._publicar_orden_revision_foto(nota, texto)
+            except Exception:
+                log.exception(
+                    "no se pudo publicar la orden de revisión humana por daño estructural para la nota %s",
+                    nota.id,
+                )
 
     def _publicar_pregunta(
         self,

@@ -8,8 +8,9 @@ from pathlib import Path
 
 from planta_contrato import NotaRecorrida, Topicos
 
-from . import audio
+from . import audio, fotos
 from .coordinador import CoordinadorPartes
+from .fotos import Foto
 from .corte import LIMITE_TRANSCRIPCION_S, mensaje_corte
 from .mqtt import ClienteMQTT
 from .seguridad import detectar
@@ -24,6 +25,7 @@ class TrabajoNota:
     recibido_en: float
     ruta: Path | None = None
     descarga_s: float = 0.0
+    fotos: tuple[Foto, ...] = ()
 
 
 class WorkerNotas(threading.Thread):
@@ -49,8 +51,8 @@ class WorkerNotas(threading.Thread):
         )
 
     def encolar(self, nota: NotaRecorrida) -> None:
-        if nota.audio_url is None:
-            log.warning("nota %s sin audio_url", nota.id)
+        if nota.audio_url is None and not nota.fotos:
+            log.warning("nota %s sin audio_url ni fotos", nota.id)
             return
         trabajo = TrabajoNota(nota, time.perf_counter())
         self._descargas.submit(self._descargar_nota, trabajo)
@@ -65,14 +67,28 @@ class WorkerNotas(threading.Thread):
         # transcripción, para que no haga esperar a las notas siguientes.
         nota = trabajo.nota
         t0 = time.perf_counter()
-        try:
-            ruta = self._descargar(nota.id, nota.audio_url)
-        except Exception:
-            log.exception("no se pudo descargar la nota %s", nota.id)
+        ruta: Path | None = None
+        audio_fallido = False
+        if nota.audio_url is not None:
+            try:
+                ruta = self._descargar(nota.id, nota.audio_url)
+            except Exception:
+                log.exception("no se pudo descargar la nota %s", nota.id)
+                audio_fallido = True
+        fotos_descargadas = fotos.descargar_fotos(nota.id, nota.fotos)
+        if audio_fallido and ruta is None and not fotos_descargadas:
             self._avisar_corte(nota, "descarga")
             return
+        if audio_fallido:
+            self._avisar_corte(nota, "descarga")
         self._cola.put_nowait(
-            TrabajoNota(nota, trabajo.recibido_en, ruta, time.perf_counter() - t0)
+            TrabajoNota(
+                nota,
+                trabajo.recibido_en,
+                ruta,
+                time.perf_counter() - t0,
+                tuple(fotos_descargadas),
+            )
         )
 
     def run(self) -> None:
@@ -90,18 +106,34 @@ class WorkerNotas(threading.Thread):
     def _procesar(self, trabajo: TrabajoNota) -> None:
         nota = trabajo.nota
         ruta = trabajo.ruta
+        t1 = time.perf_counter()
+        texto = ""
+        detecciones = []
         if ruta is None:
             log.warning("nota %s sin audio descargado", nota.id)
-            return
-        t1 = time.perf_counter()
-        texto = self._transcribir_con_limite(nota, ruta)
-        if texto is None:
-            return
+        else:
+            transcrito = self._transcribir_con_limite(nota, ruta)
+            if transcrito is None:
+                if not trabajo.fotos:
+                    return
+                texto = ""
+            else:
+                texto = transcrito
+                detecciones = detectar(texto)
         t2 = time.perf_counter()
         log.info("nota %s texto: %s", nota.id, texto)
-        detecciones = detectar(texto)
         t3 = time.perf_counter()
-        self._coordinador.procesar_nota(nota, texto, detecciones)
+        try:
+            if trabajo.fotos:
+                self._coordinador.procesar_nota(
+                    nota, texto, detecciones, fotos=trabajo.fotos
+                )
+            else:
+                self._coordinador.procesar_nota(nota, texto, detecciones)
+        finally:
+            for foto in trabajo.fotos:
+                if foto.ruta is not None:
+                    foto.ruta.unlink(missing_ok=True)
         t4 = time.perf_counter()
         log.info(
             "nota %s descarga=%.2fs transcripcion=%.2fs deteccion=%.3fs "

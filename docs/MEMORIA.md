@@ -11,7 +11,7 @@ Tabla `estado_nota` (Postgres, una fila por nota, clave `nota_id`):
 | `mensaje` | último mensaje publicado a la tablet |
 | `nota` | la `NotaRecorrida` original (ids, ts, audio_url) |
 | `borrador` | filas del parte que ve el operador |
-| `items` | ítems extraídos (tag, variable, valor, unidad, observación) |
+| `items` | ítems extraídos (tag, variable, valor, unidad, observación, `foto`) |
 | `texto` | transcripción de la nota |
 | `intento` | cantidad de correcciones aplicadas |
 | `estado` | etapa del flujo de la nota |
@@ -44,14 +44,14 @@ Postgres 16 con pgvector, en el servicio `postgres` del compose, con el volumen 
 
 El agente sigue trabajando con el estado en memoria. Las escrituras que no se pudieron completar quedan pendientes y se reintentan (ver `_sincronizar_pendientes` en `repositorio.py`; el intervalo es `POSTGRES_REINTENTO_S`). El latido de `sistema/estado` informa la cantidad en `pendientes_sincronizar` y el estado del enlace. Los pendientes viven en memoria, no en una tabla.
 
-Cuando el enlace externo está caído y el LLM está habilitado con host externo, el análisis no se llama: `llm.py` agrega `analisis:<correlation_id>` a `ColaPendientes`. Al volver el enlace, esa entrada solo se cuenta como pendiente en el latido; no se reejecuta el análisis.
+Cuando el enlace externo está caído y el LLM está habilitado con host externo, el análisis no se llama: `llm.py` agrega `analisis:<correlation_id>` a `ColaPendientes`. Con visión, `foto:<nota_id>` se agrega a `ColaPendientes` y `ColaFotosPersistida` si no hay enlace/modelo/análisis. `ColaFotosPersistida` guarda `nota_id`, `foto_url` y `NotaRecorrida` en `agente/datos/fotos_pendientes.sqlite3`, no se vacía al volver el enlace y no reemplaza `ColaPendientes`; no se reejecuta automáticamente. Las órdenes `FOTOS_PENDIENTES` sí quedan guardadas en `ordenes`.
 
 ## Qué no se guarda
 
 - El audio: se descarga a un archivo temporal y se borra al terminar la transcripción.
-- Las fotos de las notas: no se descargan ni se asocian a una fila; no hay modelo de visión. La URL de la foto se incluye en `observacion` para el aviso S1.
+- Las fotos de las notas: se descargan a archivos temporales y se borran tras procesar; no se guarda el binario. La URL y `foto_pendiente`/resultado de visión se incluyen en `observacion`, y `ItemParte.foto` conserva la URL. La pendencia de orden `FOTOS_PENDIENTES` puede persistir en `ordenes`.
 - La verdad ni la corrección de la planta: el agente no las lee en ejecución (D14).
-- Textos libres de búsqueda de manuales ni nombres/motivos de decisiones humanas: se guardan longitudes y hashes acotados. Las justificaciones del LLM se recortan a 500 caracteres.
+- Textos libres de búsqueda de manuales ni nombres/motivos de decisiones humanas: se guardan longitudes y hashes acotados. Las justificaciones del LLM se recortan a 500 caracteres. No se registran argumentos completos de visión ni binarios.
 
 ## Cuánto tiempo
 

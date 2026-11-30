@@ -10,12 +10,15 @@ TAG_SIN_EQUIPO = "SIN-EQUIPO"
 
 def fila_desde_item(item: ItemParte) -> FilaParte:
     # El contrato exige tag string; el equipo sin resolver se marca explícitamente.
+    observacion = item.observacion
+    if item.foto and (observacion is None or item.foto not in observacion):
+        observacion = f"{observacion + '; ' if observacion else ''}foto: {item.foto}"
     return FilaParte(
         tag=item.tag or TAG_SIN_EQUIPO,
         variable=item.variable,
         valor=item.valor,
         unidad=item.unidad,
-        observacion=item.observacion,
+        observacion=observacion,
     )
 
 
@@ -78,5 +81,6 @@ def items_seguridad(
             valor=None,
             unidad=None,
             observacion=detalle,
+            foto=foto_url,
         )
     ]

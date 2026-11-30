@@ -4,7 +4,7 @@
 
 La Entrega 2 conserva el camino crítico determinista de la Entrega 1 y agrega órdenes de trabajo, el paso revisor, la traza de decisiones, el control de reintentos/deadline/loops, la durabilidad ante corte y el análisis LLM opcional. Todo lo que decide estado, tareas, repuestos o citas sigue siendo código determinista.
 
-El LLM es opcional y queda apagado por defecto (`LLM_HABILITADO=false`). **No se ejecutó con un modelo real** durante la verificación: las mediciones de `analisis_llm` usan el fake de Ollama de `tests/test_llm.py`. No hay modelo de visión: las fotos no se descargan ni se asocian a una fila; la URL de la foto se incluye en `observacion` para el aviso S1. Ollama no está en el compose principal.
+El LLM es opcional y queda apagado por defecto (`LLM_HABILITADO=false`). **No se ejecutó con un modelo real** durante la verificación: las mediciones de `analisis_llm` usan el fake de Ollama de `tests/test_llm.py`. La visión también es opcional (`VISION_HABILITADO=false`): las fotos se descargan con timeout/reintentos, se asocian a la fila y la URL se incluye en `observacion`; `AnalizadorVisionOllama` puede analizar imágenes, marcar daño estructural y dejar `FOTOS_PENDIENTES`. **No se ejecutó con un modelo de visión real**; los tests usan fotos simuladas y un analizador/fake. Ollama no está en el compose principal.
 
 ## 1. Modelos y medición
 
@@ -43,7 +43,7 @@ No se midió:
 
 - Un LLM real (`ministral-3:3b` u otro) ejecutándose en Ollama: la verificación usa solo un fake.
 - Latencia, consumo de memoria o calidad de respuestas de Ollama en la PC de 4 CPU / 8 GB.
-- Modelos de visión: no hay modelo, no se descargan fotos y no hay asociación foto-fila.
+- Modelos de visión: no hay modelo real ejecutado; `AnalizadorVisionOllama` y pendencia se verifican con fotos simuladas/fake.
 - El monto de certificación desde CT-SVP-2025; la certificación G3 queda para revisión manual.
 
 Con un LLM real habría que medir latencia p95, memoria residente, estabilidad del JSON estructurado y tokens reales por escenario; con visión real habría que medir precisión de extracción desde foto y su efecto en A2/A3, hoy limitados por el corrector oficial.
@@ -108,6 +108,6 @@ La consulta al fake repo reproducida para la tabla fue `RegistroDecisionesMemori
 
 Se midieron la transcripción local, los tokens, el costo y la duración del análisis LLM con fake de Ollama, las filas deterministas de `decisiones`, la recuperación documental, los resultados del corrector y el control de reintentos, deadline y loops.
 
-No se midió un LLM real: el adaptador es opcional y viene apagado por defecto (`LLM_HABILITADO=false`), Ollama no está en el compose principal y la verificación usó solo un fake. Tampoco se midió visión: no hay modelo de visión, las fotos no se descargan ni se asocian a una fila.
+No se midió un LLM real: el adaptador es opcional y viene apagado por defecto (`LLM_HABILITADO=false`), Ollama no está en el compose principal y la verificación usó solo un fake. Tampoco se midió un modelo de visión real; se verificaron descarga, asociación, fake y pendencia, no precisión.
 
-Con un LLM real se podrían medir latencia p95, memoria residente, estabilidad del JSON estructurado y tokens por escenario. Con un modelo de visión real se podría medir precisión de extracción desde fotos y su efecto en A2/A3, hoy limitados por el corrector oficial.
+Con un LLM real se podrían medir latencia p95, memoria residente, estabilidad del JSON estructurado y tokens por escenario. Con un modelo de visión real se podría medir precisión de daño estructural y asociación foto-fila, y su efecto en A2/A3, hoy limitados por el corrector oficial.

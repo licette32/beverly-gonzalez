@@ -44,6 +44,7 @@ def _estado_json(estado: EstadoNota) -> dict[str, Any]:
                 "unidad": item.unidad,
                 "observacion": item.observacion,
                 "unidad_inferida": item.unidad_inferida,
+                "foto": item.foto,
             }
             for item in estado.items
         ],

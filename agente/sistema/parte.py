@@ -11,6 +11,7 @@ class ItemParte:
     unidad: str | None = None
     observacion: str | None = None
     unidad_inferida: bool = field(default=False, compare=False)
+    foto: str | None = None
 
 
 UNIDAD_MANOMETRO = {"B-101": "kg/cm2", "B-102": "psi", "B-103": "bar"}

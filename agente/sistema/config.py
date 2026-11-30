@@ -11,6 +11,18 @@ LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
 PLANTA_BASE_URL = os.getenv("PLANTA_BASE_URL", "http://sim:8100")
 AUDIO_TIMEOUT_S = float(os.getenv("AUDIO_TIMEOUT_S", "60"))
 AUDIO_INTENTOS = int(os.getenv("AUDIO_INTENTOS", "3"))
+PHOTO_TIMEOUT_S = float(os.getenv("PHOTO_TIMEOUT_S", os.getenv("AUDIO_TIMEOUT_S", "60")))
+PHOTO_INTENTOS = int(os.getenv("PHOTO_INTENTOS", os.getenv("AUDIO_INTENTOS", "3")))
+VISION_HABILITADO = os.getenv("VISION_HABILITADO", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+VISION_BASE_URL = os.getenv("VISION_BASE_URL", os.getenv("LLM_BASE_URL", "http://localhost:11434"))
+VISION_API_KEY = os.getenv("VISION_API_KEY", os.getenv("LLM_API_KEY", ""))
+VISION_MODELO = os.getenv("VISION_MODELO", "qwen3.5:4b")
+VISION_TIMEOUT_S = float(os.getenv("VISION_TIMEOUT_S", os.getenv("LLM_TIMEOUT_S", "120")))
 POSTGRES_DSN = os.getenv("POSTGRES_DSN", "")
 POSTGRES_REINTENTO_S = float(os.getenv("POSTGRES_REINTENTO_S", "2"))
 EMBEDDING_DIM = int(os.getenv("EMBEDDING_DIM", "4096"))

@@ -15,7 +15,7 @@ El sistema recibe una `NotaRecorrida` a través de MQTT en `Topicos.RECORRIDAS` 
 
 ## Restricciones
 - **LLM opcional, apagado por defecto** (`LLM_HABILITADO=false`): solo propone causas y justificación; no interviene en S1-S4, en el estado de la orden ni en citas o repuestos.
-- **Sin visión**: las fotos no se descargan ni se analizan; la URL se conserva en `observacion` para los avisos S1.
+- **Visión opcional**: las fotos se descargan con timeout/reintentos, se asocian a la fila del parte y la URL se conserva en `observacion`. `VISION_HABILITADO=false` por defecto; `AnalizadorVisionOllama` puede usar un modelo de visión. Sin análisis o enlace queda `foto_pendiente`/`FOTOS_PENDIENTES`; daño estructural grave fuerza revisión humana sin bloquear la alerta S1-S4.
 - **Sin `/api/verdad`**: la verdad de campo nunca se consulta; se usa el contrato Pydantic y los tópicos MQTT.
 - **Prompt `PROMPT`** contiene solo vocabulario de planta (unidad, equipos, valores). No debe incluir frases de notas de escenario.
 - **Latido F2** se publica desde un hilo independiente; la transcripción, las tools y la indexación no pueden bloquearlo.

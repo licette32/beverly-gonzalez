@@ -14,7 +14,7 @@ La memoria no es una conversación libre: es estado por nota más trazas acotada
 | `cierres` | Cierres por voz persistidos y comparados con la orden correspondiente. |
 | `decisiones` | Traza de pasos por `correlation_id` con modelo, argumentos acotados, tokens, costo y duración. |
 
-Los pendientes de sincronización con Postgres viven en memoria, no en una tabla, y se informan en el latido. No se guarda audio ni fotos; la URL de la foto se conserva en `observacion` para los avisos S1.
+Los pendientes de sincronización con Postgres viven en memoria, no en una tabla, y se informan en el latido. No se guardan binarios de audio ni fotos; las descargas temporales se borran. La URL de la foto y el resultado/pendencia de visión se conservan en `observacion` de la fila asociada.
 
 ## Historial
 

@@ -34,6 +34,11 @@ from .config import (
     SENSORES_HORIZONTE_HORAS,
     SENSORES_MAX_LECTURAS,
     SISTEMA,
+    VISION_API_KEY,
+    VISION_BASE_URL,
+    VISION_HABILITADO,
+    VISION_MODELO,
+    VISION_TIMEOUT_S,
 )
 from .coordinador import CoordinadorPartes
 from .eventos_sensores import WorkerSensores
@@ -46,7 +51,9 @@ from .repositorio_cierres import RepositorioCierresPostgres
 from .repositorio_decisiones import RepositorioDecisionesPostgres
 from .repositorio_ordenes import RepositorioOrdenesPostgres
 from .sensores import VentanaSensores
+from .fotos import ColaFotosPersistida
 from .transcripcion import Transcriptor
+from .vision import AnalizadorVisionOllama
 from .worker import WorkerNotas
 
 TOPICOS = [
@@ -97,11 +104,21 @@ def main() -> None:
     )
     almacen_anomalias = AlmacenAnomalias()
     cola_pendientes = ColaPendientes()
+    cola_fotos = ColaFotosPersistida()
     sonda_enlace = SondaEnlace(
         url=ENLACE_SONDA_URL,
         timeout_s=ENLACE_SONDA_TIMEOUT_S,
         intervalo_s=ENLACE_SONDA_INTERVALO_S,
         al_cambio=cola_pendientes.actualizar_enlace,
+    )
+    analizador_vision = AnalizadorVisionOllama(
+        habilitado=VISION_HABILITADO,
+        base_url=VISION_BASE_URL,
+        api_key=VISION_API_KEY,
+        modelo=VISION_MODELO,
+        timeout_s=VISION_TIMEOUT_S,
+        enlace_ok=lambda: sonda_enlace.arriba,
+        pendientes=cola_pendientes,
     )
     analizador = AnalizadorLLM(
         habilitado=LLM_HABILITADO,
@@ -160,6 +177,8 @@ def main() -> None:
         encolar_orden=encolar_orden,
         pendientes=cola_pendientes,
         registro=registro_decisiones,
+        analizador_vision=analizador_vision,
+        cola_fotos=cola_fotos,
     )
     worker = WorkerNotas(cliente, transcriptor, coordinador)
     ventana_sensores = VentanaSensores(
@@ -260,6 +279,7 @@ def main() -> None:
             worker_cierres.detener()
             worker_cierres.join(timeout=2)
         cliente.cerrar()
+        cola_fotos.cerrar()
 
 
 if __name__ == "__main__":
