@@ -160,6 +160,7 @@ def procesar(
     fotos_pendientes_de_analisis: bool = False,
     registro: RegistroDecisiones | None = None,
     analizador: AnalizadorLLM | None = None,
+    notificar_tablet: Callable[[str], None] | None = None,
 ) -> ResultadoFlujo:
     """Encadena causas, análisis opcional, orden y reglas deterministas."""
     correlation_id = evento.id
@@ -255,6 +256,9 @@ def procesar(
             historial=historial,
             causas=causas,
             registro=registro,
+            control=control,
+            notificar_tablet=notificar_tablet,
+            hay_fotos=fotos_pendientes_de_analisis,
         )
         if analisis is not None:
             causas = _priorizar_causas(causas, analisis.prioridad)

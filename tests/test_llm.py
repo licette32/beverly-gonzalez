@@ -6,6 +6,7 @@ from unittest.mock import patch
 
 from sistema.flujo import procesar
 from sistema.heartbeat import ColaPendientes
+from sistema.historial_causas import AntecedenteOrden
 from sistema.llm import AnalizadorLLM
 from sistema.repositorio_decisiones import MODELO_REGLAS, RegistroDecisionesMemoria
 from test_decisiones import (
@@ -48,6 +49,29 @@ class ClienteOllamaFalso:
         }
 
 
+def _otro_codigo(codigo: str) -> str:
+    return "F05" if codigo != "F05" else "F04"
+
+
+def _dos_causas(codigo: str):
+    base = causa_orden()
+    if codigo != "F04":
+        base = base.__class__(**{**base.__dict__, "codigo_falla": codigo})
+    otra = base.__class__(**{**base.__dict__, "codigo_falla": _otro_codigo(codigo)})
+    return [base, otra]
+
+
+ANTECEDENTE_LIBRE = AntecedenteOrden(
+    orden_id="O-ANT-1",
+    fecha=DESDE,
+    equipo="B-101",
+    tareas=(),
+    estado="cerrada",
+    ejecutor="propio",
+    texto="nota libre del operario sin cerrar por reglas: ruido extra al arrancar",
+)
+
+
 class TestAnalizadorLLM(unittest.TestCase):
     def _fila_llm(self, registro):
         filas = [fila for fila in registro.listar("E-1") if fila.paso == "analisis_llm"]
@@ -55,14 +79,21 @@ class TestAnalizadorLLM(unittest.TestCase):
         return filas[0]
 
     def _procesar(self, analizador=None, registro=None, causas=None):
+        base = list(causas) if causas else [causa_orden()]
+        # Nivel 1 exige ambigüedad (>=2 candidatas) + texto libre sin resolver.
+        if len(base) == 1:
+            otra = base[0].__class__(
+                **{**base[0].__dict__, "codigo_falla": _otro_codigo(base[0].codigo_falla)}
+            )
+            base = base + [otra]
         with patch(
             "sistema.flujo.causas_probables",
-            return_value=list(causas or [causa_orden()]),
+            return_value=base,
         ):
             return procesar(
                 evento_sensor(equipo="B-101", evento_id="E-1"),
                 EvidenciaEquipo("B-101", DESDE, HASTA, ()),
-                [],
+                [ANTECEDENTE_LIBRE],
                 CatalogoFalso(),
                 {"B-101": "marcha"},
                 registro=registro,
@@ -144,16 +175,23 @@ class TestAnalizadorLLM(unittest.TestCase):
         con_llm = self._procesar(analizador, registro, causas)
         sin_llm = self._procesar(None, None, causas)
 
+        # Nivel 1 propone un primero distinto del determinista y no hay nube:
+        # se conserva el resultado determinista (no se reordena sin confirmación).
         self.assertEqual(
-            [causa.codigo_falla for causa in con_llm.causas], ["F05", "F04"]
+            [causa.codigo_falla for causa in con_llm.causas], ["F04", "F05"]
         )
-        self.assertIs(con_llm.orden.estado, sin_llm.orden.estado)
+        # PASO 1: discrepancia sin nube => determinista + revisión humana.
+        self.assertEqual(con_llm.orden.estado.value, "PendienteAprobacion")
+        self.assertIn("REVISION_HUMANA", con_llm.orden.motivo)
         self.assertEqual(len(cliente.llamadas), 1)
         fila = self._fila_llm(registro)
         self.assertEqual(fila.argumentos["resultado"], "ok")
         self.assertEqual(fila.tokens, 15)
         self.assertAlmostEqual(fila.costo_usd, 0.00002)
         self.assertEqual(fila.argumentos["version"], "ministral-3:3b-v1")
+        # La discrepancia sin nube se registra como revisión humana.
+        router = [f for f in registro.listar("E-1") if f.paso == "router"]
+        self.assertTrue(any(f.argumentos.get("resultado") == "revision_humana" for f in router))
 
     def test_json_con_campo_estado_se_descarta(self):
         contenido = {
@@ -217,8 +255,8 @@ class TestAnalizadorLLM(unittest.TestCase):
         propuesta = analizador.analizar(
             evento=evento_sensor(evento_id="E-1"),
             evidencia=EvidenciaEquipo("B-101", DESDE, HASTA, ()),
-            historial=[],
-            causas=[causa_orden()],
+            historial=[ANTECEDENTE_LIBRE],
+            causas=_dos_causas("F04"),
             registro=registro,
         )
 
@@ -239,8 +277,8 @@ class TestAnalizadorLLM(unittest.TestCase):
         propuesta = analizador.analizar(
             evento=evento_sensor(evento_id="E-1"),
             evidencia=EvidenciaEquipo("B-101", DESDE, HASTA, ()),
-            historial=[],
-            causas=[causa_orden()],
+            historial=[ANTECEDENTE_LIBRE],
+            causas=_dos_causas("F04"),
         )
 
         self.assertIsNotNone(propuesta)
@@ -261,8 +299,8 @@ class TestAnalizadorLLM(unittest.TestCase):
         propuesta = analizador.analizar(
             evento=evento_sensor(evento_id="E-1"),
             evidencia=EvidenciaEquipo("B-101", DESDE, HASTA, ()),
-            historial=[],
-            causas=[causa_orden()],
+            historial=[ANTECEDENTE_LIBRE],
+            causas=_dos_causas("F04"),
         )
 
         self.assertIsNone(propuesta)

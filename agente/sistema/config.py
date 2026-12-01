@@ -48,6 +48,31 @@ LLM_COSTO_USD_POR_MTOK_ENTRADA = float(
 LLM_COSTO_USD_POR_MTOK_SALIDA = float(
     os.getenv("LLM_COSTO_USD_POR_MTOK_SALIDA", "0")
 )
+# Nivel 1: agente alcanza Ollama local en la red planta-lan (no localhost).
+# El default seguro por seguridad es LLM_HABILITADO=false en .env.example,
+# pero el flujo funciona con LLM_HABILITADO=true.
+LLM_BASE_URL_LOCAL_DEFECTO = "http://ollama:11434"
+# Nivel 2 (nube): endpoint y modelo fijos por configuración; nada de la
+# entrada puede cambiarlos. Vacío => nube no disponible.
+LLM_NUBE_BASE_URL = os.getenv("LLM_NUBE_BASE_URL", "")
+LLM_NUBE_API_KEY = os.getenv("LLM_NUBE_API_KEY", "")
+LLM_NUBE_MODELO = os.getenv("LLM_NUBE_MODELO", "")
+LLM_NUBE_TIMEOUT_S = float(os.getenv("LLM_NUBE_TIMEOUT_S", "8"))
+# Presupuesto conservador por defecto (todo overridable por entorno).
+LLM_MAX_TOKENS_POR_LLAMADA = int(os.getenv("LLM_MAX_TOKENS_POR_LLAMADA", "1024"))
+LLM_MAX_LLAMADAS_POR_EVENTO = int(os.getenv("LLM_MAX_LLAMADAS_POR_EVENTO", "2"))
+LLM_MAX_TOKENS_POR_EVENTO = int(os.getenv("LLM_MAX_TOKENS_POR_EVENTO", "4096"))
+LLM_MAX_LLAMADAS_POR_HORA = int(os.getenv("LLM_MAX_LLAMADAS_POR_HORA", "60"))
+LLM_MAX_TOKENS_POR_HORA = int(os.getenv("LLM_MAX_TOKENS_POR_HORA", "100000"))
+LLM_PLAZO_TOTAL_S = float(os.getenv("LLM_PLAZO_TOTAL_S", "15"))
+# Timeout estricto de nivel 1 (LLM local). Pasado esto: publicar nivel 0 y
+# guardar la respuesta tardía como sugerencia. El hilo principal/latido no se bloquea.
+LLM_NIVEL1_TIMEOUT_S = float(os.getenv("LLM_NIVEL1_TIMEOUT_S", "5"))
+LLM_NIVEL2_TIMEOUT_S = float(os.getenv("LLM_NIVEL2_TIMEOUT_S", os.getenv("LLM_NUBE_TIMEOUT_S", "8")))
+# Hilos secundarios para llamadas al LLM (nunca bloquean hilo principal/latido).
+LLM_MAX_WORKERS = int(os.getenv("LLM_MAX_WORKERS", "4"))
+LLM_CIRCUITO_FALLOS = int(os.getenv("LLM_CIRCUITO_FALLOS", "3"))
+LLM_CIRCUITO_REINICIO_S = float(os.getenv("LLM_CIRCUITO_REINICIO_S", "30"))
 TRANSCRIPCION_LIMITE_S = float(os.getenv("TRANSCRIPCION_LIMITE_S", "90"))
 MAX_CORRECCIONES = int(os.getenv("MAX_CORRECCIONES", "5"))
 SENSORES_HORIZONTE_HORAS = float(os.getenv("SENSORES_HORIZONTE_HORAS", "6"))

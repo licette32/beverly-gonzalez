@@ -142,6 +142,7 @@ def main() -> None:
         enlace_ok=lambda: sonda_enlace.arriba,
         pendientes=cola_pendientes,
     )
+    sugerencias = Sugerencias(ruta=RUTA_COLA_SALIDA)
     analizador = AnalizadorLLM(
         habilitado=LLM_HABILITADO,
         base_url=LLM_BASE_URL,
@@ -153,6 +154,7 @@ def main() -> None:
         enlace_ok=lambda: sonda_enlace.arriba,
         pendientes=cola_pendientes,
         registro=registro_decisiones,
+        sugerencias=sugerencias,
     )
 
     def pendientes_totales() -> int:
@@ -202,7 +204,6 @@ def main() -> None:
         analizador_vision=analizador_vision,
         cola_fotos=cola_fotos,
     )
-    sugerencias = Sugerencias(ruta=RUTA_COLA_SALIDA)
     despachador = DespachadorDrenaje(
         cola_salida=cola_pendientes,
         analizador_llm=analizador,
