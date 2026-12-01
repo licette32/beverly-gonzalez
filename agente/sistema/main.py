@@ -42,7 +42,15 @@ from .config import (
 )
 from .coordinador import CoordinadorPartes
 from .eventos_sensores import WorkerSensores
-from .heartbeat import RUTA_COLA_SALIDA, ColaPendientes, Latido, SondaEnlace
+from .heartbeat import (
+    RUTA_COLA_SALIDA,
+    ColaPendientes,
+    EntradaSalida,
+    Latido,
+    SondaEnlace,
+)
+from .drenaje import DespachadorDrenaje
+from .sugerencias import Sugerencias
 from .llm import AnalizadorLLM
 from .mqtt import ClienteMQTT
 from .ordenes_worker import WorkerOrdenes
@@ -51,7 +59,7 @@ from .repositorio_cierres import RepositorioCierresPostgres
 from .repositorio_decisiones import RepositorioDecisionesPostgres
 from .repositorio_ordenes import RepositorioOrdenesPostgres
 from .sensores import VentanaSensores
-from .fotos import ColaFotosPersistida
+from .fotos import RUTA_COLA_FOTOS, ColaFotosPersistida
 from .transcripcion import Transcriptor
 from .vision import AnalizadorVisionOllama
 from .worker import WorkerNotas
@@ -103,13 +111,27 @@ def main() -> None:
         RepositorioDecisionesPostgres(POSTGRES_DSN) if POSTGRES_DSN else None
     )
     almacen_anomalias = AlmacenAnomalias()
-    cola_pendientes = ColaPendientes(ruta=RUTA_COLA_SALIDA)
-    cola_fotos = ColaFotosPersistida()
+    cola_fotos = ColaFotosPersistida(ruta=RUTA_COLA_FOTOS)
+
+    def _drenar(entrada: EntradaSalida) -> None:
+        # Despacho por tipo; el drenado corre en el hilo de drenaje aparte.
+        despachador.despachar(entrada)
+
+    def _al_cambio(arriba: bool) -> None:
+        # No drenar en el hilo de SondaEnlace: disparar el hilo de drenaje aparte.
+        cola_pendientes.actualizar_enlace(arriba, drenar=False)
+        if arriba:
+            despachador.disparar()
+
+    # `drenar=` conecta el despachador por tipo (analisis/foto/fotos/evento/orden);
+    # `_drenar` resuelve `despachador` al llamarse, después de construirlo.
+    cola_pendientes = ColaPendientes(ruta=RUTA_COLA_SALIDA, drenar=_drenar)
+
     sonda_enlace = SondaEnlace(
         url=ENLACE_SONDA_URL,
         timeout_s=ENLACE_SONDA_TIMEOUT_S,
         intervalo_s=ENLACE_SONDA_INTERVALO_S,
-        al_cambio=cola_pendientes.actualizar_enlace,
+        al_cambio=_al_cambio,
     )
     analizador_vision = AnalizadorVisionOllama(
         habilitado=VISION_HABILITADO,
@@ -180,6 +202,17 @@ def main() -> None:
         analizador_vision=analizador_vision,
         cola_fotos=cola_fotos,
     )
+    sugerencias = Sugerencias(ruta=RUTA_COLA_SALIDA)
+    despachador = DespachadorDrenaje(
+        cola_salida=cola_pendientes,
+        analizador_llm=analizador,
+        analizador_vision=analizador_vision,
+        cola_fotos=cola_fotos,
+        sugerencias=sugerencias,
+        registro=registro_decisiones,
+        llm_habilitado=LLM_HABILITADO,
+        al_dano_estructural=coordinador.publicar_revision_foto_pendiente,
+    )
     worker = WorkerNotas(cliente, transcriptor, coordinador)
     ventana_sensores = VentanaSensores(
         SENSORES_HORIZONTE_HORAS, SENSORES_MAX_LECTURAS
@@ -234,7 +267,7 @@ def main() -> None:
     sonda_enlace.start()
     # Cola de salida persistida: tras un reinicio se drena en orden lo pendiente.
     if sonda_enlace.arriba:
-        cola_pendientes.drenar()
+        despachador.disparar()
     if worker_ordenes is not None:
         worker_ordenes.start()
     if repositorio_ordenes is None:
@@ -283,7 +316,10 @@ def main() -> None:
             worker_cierres.detener()
             worker_cierres.join(timeout=2)
         cliente.cerrar()
+        despachador.detener()
+        despachador.esperar(timeout_s=2)
         cola_fotos.cerrar()
+        sugerencias.cerrar()
 
 
 if __name__ == "__main__":

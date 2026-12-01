@@ -1,5 +1,6 @@
 import json
 import logging
+import os
 import sqlite3
 import threading
 import urllib.request
@@ -20,7 +21,10 @@ from .mqtt import ClienteMQTT
 log = logging.getLogger(__name__)
 
 # Cola de salida persistida: sobrevive a un reinicio. Ver Anexo 3 (E · Sin enlace).
-RUTA_COLA_SALIDA = Path(__file__).resolve().parents[1] / "datos" / "cola_salida.sqlite3"
+RUTA_COLA_SALIDA = Path(
+    os.getenv("COLA_SALIDA_DB", "").strip()
+    or str(Path(__file__).resolve().parents[1] / "datos" / "cola_salida.sqlite3")
+)
 
 ESTADO_PENDIENTE = "pendiente"
 ESTADO_PROCESADO = "procesado"
@@ -101,16 +105,21 @@ class ColaPendientes:
             )
             self._conexion.commit()
 
+    def set_drenar(self, drenar: Callable[[EntradaSalida], None] | None) -> None:
+        """Conecta el despachador por ítem (``drenar=``); no reemite, re-ejecuta."""
+        with self._lock:
+            self._drenar_cb = drenar
+
     @property
     def arriba(self) -> bool:
         with self._lock:
             return self._arriba
 
-    def actualizar_enlace(self, arriba: bool) -> bool:
+    def actualizar_enlace(self, arriba: bool, drenar: bool = True) -> bool:
         with self._lock:
             cambiado = arriba != self._arriba
             self._arriba = arriba
-        if arriba:
+        if arriba and drenar:
             # Al volver el enlace se drena en orden; también tras un reinicio.
             self.drenar()
         return arriba if cambiado else False

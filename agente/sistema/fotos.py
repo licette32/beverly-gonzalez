@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import sqlite3
 import tempfile
 import threading
@@ -19,7 +20,10 @@ from .parte import ItemParte
 
 log = logging.getLogger(__name__)
 TAG_SIN_EQUIPO = "SIN-EQUIPO"
-RUTA_COLA_FOTOS = Path(__file__).resolve().parents[1] / "datos" / "fotos_pendientes.sqlite3"
+RUTA_COLA_FOTOS = Path(
+    os.getenv("FOTOS_COLA_DB", "").strip()
+    or str(Path(__file__).resolve().parents[1] / "datos" / "fotos_pendientes.sqlite3")
+)
 
 CATEGORIAS_A_VARIABLE = {
     "empaquetadura": "goteo_empaquetadura",
@@ -107,8 +111,9 @@ class TrabajoFotoPendiente:
 
 
 class ColaFotosPersistida:
-    def __init__(self, ruta: Path | str = RUTA_COLA_FOTOS) -> None:
-        self._ruta = Path(ruta)
+    def __init__(self, ruta: Path | str | None = None) -> None:
+        # Ruta por argumento, o por FOTOS_COLA_DB (RUTA_COLA_FOTOS).
+        self._ruta = Path(ruta) if ruta is not None else Path(RUTA_COLA_FOTOS)
         self._ruta.parent.mkdir(parents=True, exist_ok=True)
         self._lock = threading.RLock()
         self._conexion = sqlite3.connect(str(self._ruta), check_same_thread=False)

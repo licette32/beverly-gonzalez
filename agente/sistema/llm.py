@@ -115,6 +115,8 @@ def host_es_local(base_url: str) -> bool:
 def _serializar(valor: Any) -> Any:
     if hasattr(valor, "model_dump"):
         return valor.model_dump(mode="json")
+    if isinstance(valor, Mapping):
+        return {str(clave): _serializar(item) for clave, item in valor.items()}
     if hasattr(valor, "__dict__"):
         return {clave: _serializar(item) for clave, item in vars(valor).items()}
     if isinstance(valor, (list, tuple)):
@@ -247,7 +249,21 @@ class AnalizadorLLM:
             return None
         if not self._puede_llamar():
             if self._pendientes is not None:
-                self._pendientes.agregar(f"analisis:{correlation_id}")
+                historial_ser = [_serializar(item) for item in list(historial)]
+                self._pendientes.agregar(
+                    f"analisis:{correlation_id}",
+                    tipo="analisis",
+                    payload={
+                        "correlation_id": correlation_id,
+                        "equipo": str(getattr(evento, "equipo", "") or ""),
+                        "evento": _serializar(evento),
+                        "evidencia": _serializar(evidencia),
+                        "historial": historial_ser,
+                        "candidatas": [_serializar(causa) for causa in causas],
+                        "causas": [_serializar(causa) for causa in causas],
+                        "antecedentes": historial_ser,
+                    },
+                )
             registrar(
                 "sin_enlace",
                 {"host_local": self._local},

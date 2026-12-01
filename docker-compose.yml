@@ -33,6 +33,10 @@ services:
       VISION_API_KEY: ${VISION_API_KEY:-}
       VISION_MODELO: ${VISION_MODELO:-qwen3.5:4b}
       VISION_TIMEOUT_S: ${VISION_TIMEOUT_S:-120}
+      COLA_SALIDA_DB: /var/lib/agente-estado/cola_salida.sqlite3
+      FOTOS_COLA_DB: /var/lib/agente-estado/fotos_pendientes.sqlite3
+    volumes:
+      - agente_estado:/var/lib/agente-estado
     networks:
       - planta-lan
     init: true
@@ -76,3 +80,4 @@ networks:
 
 volumes:
   pgdata:
+  agente_estado:

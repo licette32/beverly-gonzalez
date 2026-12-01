@@ -164,14 +164,16 @@ class CoordinadorPartes:
             self._pendientes.agregar(f"fotos:{nota.id}")
         for evento in eventos_parte(nota, items):
             self._cliente.publicar(Topicos.EVENTOS, evento)
+            # Cola de salida (solo si el enlace está caído): ya se publicó al
+            # broker local; al drenar se CONFIRMA sin reemitir (E3, sin duplicados).
+            if self._pendientes is not None:
+                self._pendientes.agregar(
+                    f"evento:{evento.id}",
+                    tipo="evento",
+                    payload=evento.model_dump(mode="json"),
+                )
             if evento.tipo is TipoEvento.escalado:
                 self._encolar_evento_parte(evento, items, nota)
-                if self._pendientes is not None:
-                    self._pendientes.agregar(
-                        f"evento:{evento.id}",
-                        tipo="evento",
-                        payload=evento.model_dump(mode="json"),
-                    )
 
     def _encolar_evento_parte(
         self, evento: EventoSistema, items: list[ItemParte], nota: NotaRecorrida
@@ -463,6 +465,10 @@ class CoordinadorPartes:
                 tipo="orden",
                 payload=publicada.model_dump(mode="json"),
             )
+
+    def publicar_revision_foto_pendiente(self, nota: NotaRecorrida, texto: str = "") -> None:
+        """Daño estructural en foto: orden Pendiente por revisión humana; nunca AlertaSeguridad."""
+        self._publicar_orden_revision_foto(nota, texto)
 
     def _procesar_parte(
         self, nota: NotaRecorrida, texto: str, fotos: tuple[Foto, ...] = ()

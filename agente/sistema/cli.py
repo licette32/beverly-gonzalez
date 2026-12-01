@@ -19,6 +19,7 @@ from sistema.habilita import (
     fecha_inicio_orden,
     motivo_sugerido,
 )
+from sistema.heartbeat import RUTA_COLA_SALIDA
 from sistema.mqtt import ClienteMQTT
 from sistema.ordenes import ErrorEstadoEsperado, publicar_orden
 from sistema.repositorio_cierres import RepositorioCierresPostgres
@@ -38,6 +39,7 @@ from sistema.repositorio_ordenes import (
     ErrorPersistenciaOrden,
     RepositorioOrdenesPostgres,
 )
+from sistema.sugerencias import Sugerencias
 from sistema.transiciones import Accion, ErrorTransicion, transicionar, validar_accion
 
 log = logging.getLogger(__name__)
@@ -103,6 +105,8 @@ def _parser() -> argparse.ArgumentParser:
     habilita.add_argument("orden_id")
     habilita.add_argument("--declarado", type=float)
     habilita.add_argument("--inicio")
+    sugerencias = subcomandos.add_parser("sugerencias")
+    sugerencias.add_argument("--correlation-id", dest="correlation_id")
     return parser
 
 
@@ -118,7 +122,15 @@ def main(
     args = parser.parse_args(argv)
     if registro is None and POSTGRES_DSN:
         registro = RepositorioDecisionesPostgres(POSTGRES_DSN)
-    if args.comando not in {"cierre", "habilita"} and not args.por:
+    if args.comando == "sugerencias":
+        sugerencias = Sugerencias(ruta=RUTA_COLA_SALIDA)
+        try:
+            filas = sugerencias.listar(getattr(args, "correlation_id", None))
+        finally:
+            sugerencias.cerrar()
+        print(json.dumps(filas, ensure_ascii=False, indent=2))
+        return 0
+    if args.comando not in {"cierre", "habilita", "sugerencias"} and not args.por:
         parser.error("--por es obligatorio")
     if args.comando == "observar" and not (
         getattr(args, "motivo", None) or getattr(args, "desde_habilita", False)
