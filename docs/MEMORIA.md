@@ -42,7 +42,11 @@ Postgres 16 con pgvector, en el servicio `postgres` del compose, con el volumen 
 
 ## Si Postgres no responde
 
-El agente sigue trabajando con el estado en memoria. Las escrituras que no se pudieron completar quedan pendientes y se reintentan (ver `_sincronizar_pendientes` en `repositorio.py`; el intervalo es `POSTGRES_REINTENTO_S`). El latido de `sistema/estado` informa la cantidad en `pendientes_sincronizar` y el estado del enlace. Los pendientes viven en memoria, no en una tabla.
+El agente sigue trabajando con el estado en memoria. Las escrituras que no se pudieron completar quedan pendientes y se reintentan (ver `_sincronizar_pendientes` en `repositorio.py`; el intervalo es `POSTGRES_REINTENTO_S`). El latido de `sistema/estado` informa la cantidad en `pendientes_sincronizar` y el estado del enlace.
+
+## Cola de salida persistida (`cola_salida`)
+
+`ColaPendientes` (`agente/sistema/heartbeat.py`) es una **cola de salida persistida con drenaje en orden**, respaldada por SQLite en `agente/datos/cola_salida.sqlite3`, tabla `cola_salida` (`id` determinista, `tipo`, `payload`, `creado_ts`, `estado` `pendiente`/`procesado`). Mientras `enlace_ok` es `false`, lo que sale al exterior se encola; `pendientes_sincronizar` es la cantidad de filas `pendiente`, que sube durante el corte y vuelve a 0 después. Al volver el enlace se drena **en orden** (`creado_ts`, inserción) y **con idempotencia**: cada fila se procesa una sola vez, un `id` no duplica eventos ni órdenes, y si el drenaje de una fila falla queda `pendiente` sin saltar el orden. **Sobrevive a un reinicio**: una instancia nueva recupera lo pendiente y lo drena al confirmar el enlace.
 
 Cuando el enlace externo está caído y el LLM está habilitado con host externo, el análisis no se llama: `llm.py` agrega `analisis:<correlation_id>` a `ColaPendientes`. Con visión, `foto:<nota_id>` se agrega a `ColaPendientes` y `ColaFotosPersistida` si no hay enlace/modelo/análisis. `ColaFotosPersistida` guarda `nota_id`, `foto_url` y `NotaRecorrida` en `agente/datos/fotos_pendientes.sqlite3`, no se vacía al volver el enlace y no reemplaza `ColaPendientes`; no se reejecuta automáticamente. Las órdenes `FOTOS_PENDIENTES` sí quedan guardadas en `ordenes`.
 
@@ -55,7 +59,7 @@ Cuando el enlace externo está caído y el LLM está habilitado con host externo
 
 ## Cuánto tiempo
 
-No hay expiración automática: el estado de la nota, las órdenes, los cierres y las decisiones persisten mientras exista el volumen `pgdata`. Borrar el volumen reinicia la memoria. `RegistroDecisionesMemoria` y `ColaPendientes` son variantes en memoria que viven solo durante el proceso.
+No hay expiración automática: el estado de la nota, las órdenes, los cierres y las decisiones persisten mientras exista el volumen `pgdata`. Borrar el volumen reinicia la memoria. `RegistroDecisionesMemoria` es una variante en memoria que vive solo durante el proceso.
 
 ## Privacidad
 

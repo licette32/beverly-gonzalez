@@ -1,8 +1,11 @@
 import json
 import logging
+import sqlite3
 import threading
 import urllib.request
+from dataclasses import dataclass
 from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any, Callable
 
 from planta_contrato import EstadoSistema, Topicos
@@ -16,12 +19,87 @@ from .mqtt import ClienteMQTT
 
 log = logging.getLogger(__name__)
 
+# Cola de salida persistida: sobrevive a un reinicio. Ver Anexo 3 (E · Sin enlace).
+RUTA_COLA_SALIDA = Path(__file__).resolve().parents[1] / "datos" / "cola_salida.sqlite3"
+
+ESTADO_PENDIENTE = "pendiente"
+ESTADO_PROCESADO = "procesado"
+
+
+@dataclass(frozen=True)
+class EntradaSalida:
+    """Fila de ``cola_salida``: una salida al exterior pendiente de drenar."""
+
+    id: str
+    tipo: str
+    payload: str
+    creado_ts: str
+    estado: str
+
+
+def _payload_json(payload: Any) -> str:
+    if payload is None:
+        return "{}"
+    if isinstance(payload, str):
+        return payload
+    if hasattr(payload, "model_dump"):
+        payload = payload.model_dump(mode="json")
+    try:
+        return json.dumps(payload, ensure_ascii=False, sort_keys=True, default=str)
+    except (TypeError, ValueError):
+        return json.dumps({"valor": str(payload)}, ensure_ascii=False)
+
 
 class ColaPendientes:
-    def __init__(self, arriba_inicial: bool = True) -> None:
-        self._lock = threading.Lock()
+    """Cola de salida persistida con drenaje en orden e idempotencia.
+
+    Reemplaza el set en memoria: mientras ``enlace_ok`` es ``false`` se encola lo
+    que sale al exterior en la tabla ``cola_salida`` (id determinista, tipo,
+    payload, creado_ts, estado); al volver el enlace se drena en orden de
+    ``creado_ts`` y con idempotencia (cada fila se procesa una sola vez, sin
+    duplicar eventos ni órdenes) y persiste a través de reinicios.
+
+    ``pendientes_sincronizar`` equivale a la cantidad de filas ``pendiente``.
+    """
+
+    def __init__(
+        self,
+        ruta: str | Path | None = None,
+        arriba_inicial: bool = True,
+        drenar: Callable[[EntradaSalida], None] | None = None,
+    ) -> None:
+        self._lock = threading.RLock()
         self._arriba = arriba_inicial
-        self._ids: set[str] = set()
+        self._drenar_cb = drenar
+        if ruta is None:
+            destino = ":memory:"
+        else:
+            ruta_p = Path(ruta)
+            if str(ruta) != ":memory:":
+                ruta_p.parent.mkdir(parents=True, exist_ok=True)
+                destino = str(ruta_p)
+            else:
+                destino = ":memory:"
+        self._conexion = sqlite3.connect(destino, check_same_thread=False)
+        with self._lock:
+            self._conexion.execute(
+                """
+                CREATE TABLE IF NOT EXISTS cola_salida (
+                    id TEXT PRIMARY KEY,
+                    tipo TEXT NOT NULL DEFAULT '',
+                    payload TEXT NOT NULL DEFAULT '{}',
+                    creado_ts TEXT NOT NULL,
+                    estado TEXT NOT NULL DEFAULT 'pendiente'
+                )
+                """
+            )
+            self._conexion.execute(
+                """
+                CREATE INDEX IF NOT EXISTS cola_salida_orden
+                ON cola_salida (estado, creado_ts)
+                """
+            )
+            self._conexion.commit()
 
     @property
     def arriba(self) -> bool:
@@ -30,25 +108,133 @@ class ColaPendientes:
 
     def actualizar_enlace(self, arriba: bool) -> bool:
         with self._lock:
-            if arriba == self._arriba:
-                return False
+            cambiado = arriba != self._arriba
             self._arriba = arriba
-            if arriba:
-                self._ids.clear()
-            return arriba
+        if arriba:
+            # Al volver el enlace se drena en orden; también tras un reinicio.
+            self.drenar()
+        return arriba if cambiado else False
 
-    def agregar(self, identificador: str) -> None:
+    def agregar(
+        self,
+        identificador: str,
+        tipo: str | None = None,
+        payload: Any = None,
+    ) -> None:
+        """Encola una salida al exterior si el enlace está caído.
+
+        ``identificador`` es el id determinista; repetirlo no duplica la fila.
+        """
+        ident = str(identificador)
+        if not ident:
+            return
+        tipo_fila = tipo if tipo is not None else ident.split(":", 1)[0]
         with self._lock:
-            if not self._arriba:
-                self._ids.add(str(identificador))
+            if self._arriba:
+                # Encolar lo que sale al exterior solo si enlace_ok=false.
+                return
+            # Persistencia idempotente: no duplicar eventos ni órdenes.
+            self._conexion.execute(
+                """
+                INSERT INTO cola_salida (id, tipo, payload, creado_ts, estado)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(id) DO NOTHING
+                """,
+                (
+                    ident,
+                    str(tipo_fila),
+                    _payload_json(payload),
+                    datetime.now(timezone.utc).isoformat(),
+                    ESTADO_PENDIENTE,
+                ),
+            )
+            self._conexion.commit()
 
     def cantidad(self) -> int:
         with self._lock:
-            return len(self._ids)
+            fila = self._conexion.execute(
+                "SELECT COUNT(*) FROM cola_salida WHERE estado = ?",
+                (ESTADO_PENDIENTE,),
+            ).fetchone()
+        return int(fila[0]) if fila else 0
 
     def ids(self) -> tuple[str, ...]:
         with self._lock:
-            return tuple(sorted(self._ids))
+            filas = self._conexion.execute(
+                "SELECT id FROM cola_salida WHERE estado = ? ORDER BY id",
+                (ESTADO_PENDIENTE,),
+            ).fetchall()
+        return tuple(str(f[0]) for f in filas)
+
+    def pendientes(self) -> list[EntradaSalida]:
+        """Filas pendientes en orden de drenaje (creado_ts, inserción)."""
+        with self._lock:
+            filas = self._conexion.execute(
+                """
+                SELECT id, tipo, payload, creado_ts, estado
+                FROM cola_salida
+                WHERE estado = ?
+                ORDER BY creado_ts ASC, rowid ASC
+                """,
+                (ESTADO_PENDIENTE,),
+            ).fetchall()
+        return [EntradaSalida(*map(str, f)) for f in filas]
+
+    def pendientes_sincronizar(self) -> int:
+        return self.cantidad()
+
+    def drenar(self) -> int:
+        """Drena en orden y con idempotencia; devuelve cuántas se procesaron.
+
+        Con callback ``drenar`` se invoca por fila en orden; si falla, la fila
+        queda ``pendiente`` y se detiene el drenaje (no se salta el orden).
+        """
+        procesadas = 0
+        with self._lock:
+            while True:
+                fila = self._conexion.execute(
+                    """
+                    SELECT id, tipo, payload, creado_ts, estado
+                    FROM cola_salida
+                    WHERE estado = ?
+                    ORDER BY creado_ts ASC, rowid ASC
+                    LIMIT 1
+                    """,
+                    (ESTADO_PENDIENTE,),
+                ).fetchone()
+                if fila is None:
+                    break
+                entrada = EntradaSalida(*map(str, fila))
+                if self._drenar_cb is not None:
+                    try:
+                        self._drenar_cb(entrada)
+                    except Exception:
+                        log.exception(
+                            "no se pudo drenar la salida %s; queda pendiente",
+                            entrada.id,
+                        )
+                        break
+                # Marcado condicional: procesa una sola vez (sin duplicados).
+                cur = self._conexion.execute(
+                    """
+                    UPDATE cola_salida SET estado = ?
+                    WHERE id = ? AND estado = ?
+                    """,
+                    (ESTADO_PROCESADO, entrada.id, ESTADO_PENDIENTE),
+                )
+                self._conexion.commit()
+                if cur.rowcount == 0:
+                    continue
+                procesadas += 1
+        return procesadas
+
+    def cerrar(self) -> None:
+        with self._lock:
+            self._conexion.close()
+
+
+# Alias explícito para la cola de salida persistida.
+ColaSalida = ColaPendientes
 
 
 class SondaEnlace(threading.Thread):

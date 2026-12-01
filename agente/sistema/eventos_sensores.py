@@ -284,7 +284,11 @@ class WorkerSensores(threading.Thread):
             self._detector.olvidar(tag, variable)
             raise
         if self._cola_pendientes is not None and evento.tipo is TipoEvento.escalado:
-            self._cola_pendientes.agregar(f"evento:{evento.id}")
+            self._cola_pendientes.agregar(
+                f"evento:{evento.id}",
+                tipo="evento",
+                payload=evento.model_dump(mode="json"),
+            )
         evidencia = self._por_publicar.pop(clave, None)
         if evidencia is not None and self._encolar_orden is not None:
             self._encolar_orden(evento, evidencia, False)

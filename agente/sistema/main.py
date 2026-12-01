@@ -42,7 +42,7 @@ from .config import (
 )
 from .coordinador import CoordinadorPartes
 from .eventos_sensores import WorkerSensores
-from .heartbeat import ColaPendientes, Latido, SondaEnlace
+from .heartbeat import RUTA_COLA_SALIDA, ColaPendientes, Latido, SondaEnlace
 from .llm import AnalizadorLLM
 from .mqtt import ClienteMQTT
 from .ordenes_worker import WorkerOrdenes
@@ -103,7 +103,7 @@ def main() -> None:
         RepositorioDecisionesPostgres(POSTGRES_DSN) if POSTGRES_DSN else None
     )
     almacen_anomalias = AlmacenAnomalias()
-    cola_pendientes = ColaPendientes()
+    cola_pendientes = ColaPendientes(ruta=RUTA_COLA_SALIDA)
     cola_fotos = ColaFotosPersistida()
     sonda_enlace = SondaEnlace(
         url=ENLACE_SONDA_URL,
@@ -229,6 +229,12 @@ def main() -> None:
         logging.getLogger(__name__).warning(
             "los cierres no se procesan porque el worker no arrancó"
         )
+    # Sondeo inicial síncrono: fija enlace_ok real antes de drenar y de procesar.
+    sonda_enlace.probar()
+    sonda_enlace.start()
+    # Cola de salida persistida: tras un reinicio se drena en orden lo pendiente.
+    if sonda_enlace.arriba:
+        cola_pendientes.drenar()
     if worker_ordenes is not None:
         worker_ordenes.start()
     if repositorio_ordenes is None:
@@ -241,8 +247,6 @@ def main() -> None:
     worker_sensores.start()
     coordinador.iniciar()
     cliente.suscribir(TOPICOS)
-
-    sonda_enlace.start()
     latido = Latido(
         cliente,
         SISTEMA,

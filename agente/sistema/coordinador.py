@@ -167,7 +167,11 @@ class CoordinadorPartes:
             if evento.tipo is TipoEvento.escalado:
                 self._encolar_evento_parte(evento, items, nota)
                 if self._pendientes is not None:
-                    self._pendientes.agregar(f"evento:{evento.id}")
+                    self._pendientes.agregar(
+                        f"evento:{evento.id}",
+                        tipo="evento",
+                        payload=evento.model_dump(mode="json"),
+                    )
 
     def _encolar_evento_parte(
         self, evento: EventoSistema, items: list[ItemParte], nota: NotaRecorrida
@@ -295,7 +299,11 @@ class CoordinadorPartes:
         for evento in eventos:
             self._cliente.publicar(Topicos.EVENTOS, evento)
             if self._pendientes is not None:
-                self._pendientes.agregar(f"evento:{evento.id}")
+                self._pendientes.agregar(
+                    f"evento:{evento.id}",
+                    tipo="evento",
+                    payload=evento.model_dump(mode="json"),
+                )
 
         self._cliente.publicar(
             Topicos.TABLET,
@@ -402,7 +410,11 @@ class CoordinadorPartes:
         )
         if publicada is not None:
             if self._pendientes is not None:
-                self._pendientes.agregar(f"orden:{publicada.id}")
+                self._pendientes.agregar(
+                    f"orden:{publicada.id}",
+                    tipo="orden",
+                    payload=publicada.model_dump(mode="json"),
+                )
             log.info(
                 "nota %s seguridad: orden %s pendiente por daño estructural publicada",
                 nota.id,
@@ -446,7 +458,11 @@ class CoordinadorPartes:
             self._repositorio_ordenes,
         )
         if publicada is not None and self._pendientes is not None:
-            self._pendientes.agregar(f"orden:{publicada.id}")
+            self._pendientes.agregar(
+                f"orden:{publicada.id}",
+                tipo="orden",
+                payload=publicada.model_dump(mode="json"),
+            )
 
     def _procesar_parte(
         self, nota: NotaRecorrida, texto: str, fotos: tuple[Foto, ...] = ()
