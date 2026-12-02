@@ -25,8 +25,11 @@ WHISPER_NOTA_S = 11.24             # MEDIDO entrega 2 (nota usada en la medició
 WHISPER_LATENCIA_BEAM1_S = 4.46    # MEDIDO entrega 2 `base` beam_size=1 (referencia; config usa beam5).
 AGENTE_RSS_MIB = 298.1             # MEDIDO `docker stats novit-agente-1`.
 POSTGRES_RSS_MIB = 57.3            # MEDIDO `docker stats novit-postgres-1`.
-NIVEL2_ESTADO = "implementado, pendiente de medición real"
-NIVEL2_MODELO = "NVIDIA"           # config; latencia/costo/acierto NO medidos.
+NIVEL2_ESTADO = "MEDIDO"           # API real medida a mano.
+NIVEL2_MODELO = "nemotron-3.5-lightning-30b-a3b"  # NVIDIA; config `LLM_NUBE_MODELO`.
+NIVEL2_LATENCIA_S = 8.29           # MEDIDO contra la API real de NVIDIA.
+NIVEL2_TOKENS_ENTRADA = 34         # MEDIDO.
+NIVEL2_TOKENS_SALIDA = 50          # MEDIDO.
 
 TAREAS = (
     "transcripción",
@@ -120,10 +123,10 @@ def matriz_tareas() -> list[FilaMatriz]:
         # --- Nivel 2 NVIDIA ---------------------------------------------------
         FilaMatriz(
             tarea="análisis de causas", nivel=2, modelo=NIVEL2_MODELO,
-            acierto=None, latencia_s=None, costo_usd=None, memoria_rss_mib=None,
+            acierto=None, latencia_s=NIVEL2_LATENCIA_S, costo_usd=None, memoria_rss_mib=None,
             estado=NIVEL2_ESTADO,
-            motivo="implementado en código (nivel 2 nube); latencia/costo/acierto reales NO medidos.",
-            notas="`LLM_NUBE_*`; escala solo con discrepancia/fallo/timeout/fotos + enlace_ok + presupuesto; no se inventan números.",
+            motivo="nivel 2 nube NVIDIA; latencia y tokens medidos a mano contra la API real; acierto no medido; costo requiere precio.",
+            notas=f"`{NIVEL2_MODELO}`; {NIVEL2_LATENCIA_S}s; tokens {NIVEL2_TOKENS_ENTRADA} entrada / {NIVEL2_TOKENS_SALIDA} salida (MEDIDO); `LLM_NUBE_*`; escala solo con discrepancia/fallo/timeout/fotos + enlace_ok + presupuesto; no se inventan números.",
         ),
     ]
 

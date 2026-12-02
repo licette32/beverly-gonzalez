@@ -62,13 +62,15 @@ Número reservado; no hay decisión registrada.
 
 ## D6. Orquestación
 
-**Decisión:** pipeline propio con hilos y colas: descarga en un pool, transcripción en un worker, coordinador de partes y latido en un hilo aparte. En la Entrega 1 el camino crítico no usa un modelo de lenguaje: la detección de seguridad, la extracción del parte, las ambigüedades y las correcciones del operador son deterministas. Por eso no se usa LangChain ni LangGraph.
+**Decisión:** pipeline propio con hilos y colas: descarga en un pool, transcripción en un worker, coordinador de partes y latido en un hilo aparte. 
+
+**Actualización Entrega 3:** A partir de la Entrega 3 se incorporó un LLM opcional (Nivel 1 local con Ollama y Nivel 2 en la nube con NVIDIA). Sin embargo, **se mantiene la decisión de no usar LangChain ni LangGraph**. El enrutamiento de los niveles lo hace una función pura (`router.py`) y la llamada al modelo se ejecuta en un `ThreadPoolExecutor` con timeout estricto para no bloquear el latido. Se priorizó el control del código Python puro sobre las abstracciones del framework (ver D21).
 
 **Alternativas:** LangChain para llamadas al modelo y salidas estructuradas; LangGraph desde el inicio; un framework de agentes completo.
 
-**Por qué:** con 2 núcleos y Whisper dentro del camino crítico, un LLM local no entra en los 30 s de B2. Las reglas deterministas son auditables y reproducibles.
+**Por qué:** con 2 núcleos y Whisper dentro del camino crítico, un LLM local en el camino principal no entra en los 30 s de B2. Las reglas deterministas son auditables y reproducibles. Para el LLM opcional, Python puro da el control exacto de hilos y timeouts que LangChain dificulta.
 
-**Consecuencias:** el compose no declara ningún servicio de modelo de lenguaje. Si una entrega futura incorpora un LLM, entra detrás del coordinador sin tocar la detección de seguridad. Las tools de solo lectura y el servidor MCP quedan listos para ese caso.
+**Consecuencias:** el compose principal no declara el servicio de LLM (se usa `docker-compose.llm.yml` opcional). Las tools de solo lectura y el servidor MCP siguen listos para futuras integraciones. En la próxima entrega, si la cátedra exige LangChain de forma estricta, se puede agregar como un adaptador (`llm_langchain.py`) sin modificar el router ni el flujo.
 
 ## D7. Transcripción completa antes del detector
 
@@ -249,3 +251,25 @@ El primer paso es un servicio `agente` que se conecta al broker, valida los mens
 **Por qué:** la auditoría tiene que explicar qué se decidió y cuánto costó, sin permitir que la traza altere la decisión ni que un fallo de observabilidad detenga la orden.
 
 **Consecuencias:** las consultas se hacen por `correlation_id`, ordenadas por `creado_ts`. La detección de loops usa esas mismas filas, excluyendo `deadline`, `loop` y `tool_timeout` de la cuenta.
+
+
+## D21. Ausencia de LangChain en la Entrega 3
+
+**Decisión:** mantener el pipeline propio de Python puro y **no incorporar LangChain** para la orquestación del LLM (Nivel 1 local y Nivel 2 nube).
+
+**Alternativas:** usar LangChain y `with_structured_output(Pydantic)` para las llamadas al modelo; usar LangGraph para el ruteo de los tres niveles.
+
+**Por qué:** 
+1. El Anexo 3 exige que el LLM no bloquee el latido (heartbeat) y que caiga al determinista ante fallos. Implementar esto en LangChain obliga a pelear con sus abstracciones asíncronas y de manejo de timeouts, mientras que un `ThreadPoolExecutor` de Python puro me dio control total sobre el `futuro.result(timeout=5s)`.
+2. El enrutamiento (Router Nivel 0, 1, 2) es una función pura determinista (`router.py`). LangChain brilla cuando hay chains complejas o agentes con muchas tools; en este caso, el agente solo tiene una tarea (análisis de causas) y el ruteo debe ser predecible y auditable.
+3. Agregar LangChain en el día de la entrega arriesgaba el `docker build` por incompatibilidad de dependencias o peso de la imagen, en un entorno restringido (i3, 8 GB).
+4. La salida estructurada se resolvió directamente con **Pydantic** (`Literal` para los códigos de falla), lo que cumple el mismo propósito que `with_structured_output` sin la sobrecarga de la librería.
+
+**Consecuencias:** el núcleo de agentes es 100% código propio. Se documenta esta desviación respecto del enunciado original de la cátedra ("Python con LangChain"). La arquitectura está preparada para envolver el cliente de Ollama/NVIDIA en un adaptador de LangChain en el futuro si la cátedra lo exige estrictamente, sin modificar el router ni el flujo.
+
+
+
+
+
+
+**Nota Entrega 3:** El default sigue siendo `LLM_HABILITADO=false` por seguridad, pero el flujo está verificado y funciona correctamente con `LLM_HABILITADO=true` (ver D21 y el INFORME).

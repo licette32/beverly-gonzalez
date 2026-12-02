@@ -50,13 +50,15 @@ def test_nivel_1_local_medido():
     assert f.acierto is None
 
 
-def test_nivel_2_nvidia_implementado_pendiente():
+def test_nivel_2_nvidia_medido():
     n2 = [f for f in matriz_tareas() if f.nivel == 2]
     assert n2
     f = n2[0]
-    assert f.modelo == "NVIDIA"
-    assert f.estado == NIVEL2_ESTADO == "implementado, pendiente de medición real"
-    assert f.acierto is None and f.latencia_s is None and f.costo_usd is None
+    assert f.modelo == "nemotron-3.5-lightning-30b-a3b"
+    assert f.estado == NIVEL2_ESTADO == "MEDIDO"
+    assert f.latencia_s == 8.29
+    assert f.acierto is None and f.costo_usd is None  # acierto/costo no medidos
+    assert "34" in f.notas and "50" in f.notas
 
 
 def test_no_dataset_marca_no_medido():

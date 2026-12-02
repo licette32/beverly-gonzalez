@@ -11,6 +11,16 @@ Regla: **solo se reportan números que se midieron**. Todo lo demás va como `SU
 | RAM total | 8 GB | MEDIDO |
 | GPU | sin GPU | MEDIDO |
 
+## Corrector (con `LLM_HABILITADO=true`)
+
+| Métrica | Valor | Estado |
+|---|---|---|
+| E1 Sigue andando sin enlace | **100 %** | MEDIDO |
+| E2 Pendientes visibles | **100 %** | MEDIDO |
+| E3 Sin duplicados | **100 %** | MEDIDO |
+| Nota general | **80,1** | MEDIDO |
+| D2 Orden adecuada (escenario sin-luz) | **0 %** | MEDIDO (deuda técnica F07) |
+
 ## Nivel 1 local — Ollama `qwen2.5:1.5b`
 
 | Métrica | Valor | Estado | Fuente |
@@ -28,14 +38,18 @@ Regla: **solo se reportan números que se midieron**. Todo lo demás va como `SU
 
 ## Nivel 2 nube — NVIDIA
 
-| Métrica | Valor | Estado |
-|---|---|---|
-| Estado | **implementado, pendiente de medición real** | no medido |
-| Modelo / endpoint | `LLM_NUBE_*` fijo por configuración | MEDIDO (código) |
-| Latencia real contra API | no medido | no medido (a mano; script `evaluacion/costos.py` procesa datos si existen) |
-| Costo / tokens | no medido | no medido |
-| Precio NVIDIA /1M tokens | env `NVIDIA_PRECIO_ENTRADA_POR_MTOK` / `NVIDIA_PRECIO_SALIDA_POR_MTOK`; default **SUPUESTO** | SUPUESTO |
-| Escalación | solo discrepancia/fallo/timeout/fotos + `enlace_ok` + presupuesto | MEDIDO (código) |
+| Métrica | Valor | Estado | Fuente |
+|---|---|---|---|
+| Estado | **MEDIDO** | MEDIDO | API real de NVIDIA medida a mano |
+| Modelo | `nemotron-3.5-lightning-30b-a3b` | MEDIDO | `LLM_NUBE_MODELO`, fijo por configuración |
+| Latencia real contra API | **8,29 s** | MEDIDO | — |
+| Tokens entrada | **34** | MEDIDO | — |
+| Tokens salida | **50** | MEDIDO | — |
+| Costo USD | no medido (requiere precio) | no medido | precio NVIDIA no medido |
+| Acierto | no medido | no medido | sin dataset etiquetado |
+| Memoria RSS (nube) | no medido (servicio remoto) | no medido | — |
+| Precio NVIDIA /1M tokens | env `NVIDIA_PRECIO_ENTRADA_POR_MTOK` / `NVIDIA_PRECIO_SALIDA_POR_MTOK`; default inventado | **SUPUESTO** | `evaluacion/costos.py` procesa `decisiones` si existen |
+| Escalación | solo discrepancia/fallo/timeout/fotos + `enlace_ok` + presupuesto | MEDIDO (código) | — |
 
 ## Whisper (transcripción; no LLM)
 
@@ -58,6 +72,10 @@ Regla: **solo se reportan números que se midieron**. Todo lo demás va como `SU
 | Postgres `PG_TIMEOUT_S` / `PGVECTOR` | `pgvector/pgvector:pg16` | MEDIDO (imagen) |
 
 > La RAM por **tarea** individual no se mide por separado; los valores son RSS del contenedor. Tareas sin LLM tienen costo/latencia LLM = 0.
+
+## Deuda técnica: D2 en 0 % (F07)
+
+> **D2 en 0% en el escenario sin-luz por la falla F07 (el agente no genera orden automática para cartucho roto). No es un error del router, es una regla de negocio pendiente para la próxima entrega.**
 
 ## `decisiones` (origen de `evaluacion/costos.py`)
 

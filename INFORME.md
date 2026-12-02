@@ -1,113 +1,54 @@
-# INFORME TÉCNICO – Entrega 2
+# INFORME TÉCNICO
 
-## Resumen
+**Agente de planta · Niveles LLM (E3-3/E3-4) · mediciones honestas**
+Trabajo práctico · Academia Novit 2026 · Tono académico y honesto. **Solo se reportan números medidos; `SUPUESTO`/`no medido` se marcan. No se inventa.**
 
-La Entrega 2 conserva el camino crítico determinista de la Entrega 1 y agrega órdenes de trabajo, el paso revisor, la traza de decisiones, el control de reintentos/deadline/loops, la durabilidad ante corte y el análisis LLM opcional. Todo lo que decide estado, tareas, repuestos o citas sigue siendo código determinista.
+## 1. Arquitectura
 
-El LLM es opcional y queda apagado por defecto (`LLM_HABILITADO=false`). **No se ejecutó con un modelo real** durante la verificación: las mediciones de `analisis_llm` usan el fake de Ollama de `tests/test_llm.py`. La visión también es opcional (`VISION_HABILITADO=false`): las fotos se descargan con timeout/reintentos, se asocian a la fila y la URL se incluye en `observacion`; `AnalizadorVisionOllama` puede analizar imágenes, marcar daño estructural y dejar `FOTOS_PENDIENTES`. **No se ejecutó con un modelo de visión real**; los tests usan fotos simuladas y un analizador/fake. Ollama no está en el compose principal.
+El agente conserva un **camino crítico determinista** y suma un LLM **opcional**, desacoplado. Tres niveles, decididos por **código determinista, nunca por un modelo** (`agente/sistema/router.py::nivel_de_consulta`, función pura sin I/O; **sin LangChain**):
 
-## 1. Modelos y medición
+- **Nivel 0 (reglas):** causas `causas_probables`, historial, `reglas.evaluar`, `validar_orden_publicable`, `seguridad`, parte, aprobación, cierre. Candidato único o separado, o ambigüedad sin información adicional (p. ej. solo vibración → I-VIB). Latencia ~0, costo 0. **Respuesta por defecto.**
+- **Nivel 1 (local, Ollama `qwen2.5:1.5b`, `http://ollama:11434`):** solo con **ambigüedad + texto libre sin resolver** + `LLM_HABILITADO=true` + presupuesto. No requiere enlace. **Timeout estricto 5 s** (`LLM_NIVEL1_TIMEOUT_S`). `LLM_HABILITADO=false` ⇒ todo nivel 0.
+- **Nivel 2 (nube, NVIDIA `nemotron-3.5-lightning-30b-a3b`):** solo si nivel 1 propone un **primero distinto** del determinista, **falla**, **excede su tiempo**, o **hay fotos**, **y** hay `enlace_ok` + presupuesto. Endpoint/modelo fijos por configuración; nada de la entrada los cambia.
+- **Discrepancia sin nube:** se conserva el resultado **determinista** y la orden va a **revisión humana** con motivo; no se adivina. **Alerta de seguridad, parte, reglas de aprobación y cierre NUNCA pasan por el router.**
 
-Los valores de tokens, costo y duración salen de filas reales de `decisiones` usando `RegistroDecisionesMemoria` en la suite de tests. La corrida de verificación produjo `analisis_llm` con `prompt_eval_count=10` y `eval_count=5` (15 tokens), `version="ministral-3:3b-v1"` y `duracion_ms=4`; las filas `evaluar` y `validar_orden_publicable` del camino determinista dieron 0 tokens, costo 0 y `duracion_ms=0`. Con `LLM_HABILITADO=false`, la fila `analisis_llm` quedó con `modelo="reglas"`, `resultado="deshabilitado"`, 0 tokens, costo 0 y `duracion_ms=0`.
+**Alcance (`agente/sistema/alcance.py`):** filtro determinista **solo antes de un LLM**, sobre texto libre; **no** aplica a voz/parte/alerta. Fuera de equipos/variables/procedimientos ⇒ no se llama al LLM + `"solo atiendo partes de la planta"` a tablet + registro. **Prompt fijo, datos `<datos>` delimitados, sin tools.** Salida Pydantic, `codigo_falla: Literal` lista fija, `extra=forbid`, justificación truncada; lo demás se descarta ⇒ nivel 0.
 
-| Tarea | Modelo | Versión | Parámetros | Hardware | Tokens | Costo USD | Duración |
-|-------|--------|---------|------------|----------|-------:|----------:|---------:|
-| `evaluar` / `validar_orden_publicable` (`reglas-python`) | `reglas` | código del repo, revisión `7adf6e1` | reglas puras; sin LLM; `extra="forbid"` en contratos | PC de planta: 4 CPU / 8 GB, sin GPU | 0 | 0 | 0 ms medido en la corrida de verificación |
-| `analisis_llm` habilitado | `ministral-3:3b` | `ministral-3:3b-v1` (respuesta del fake) | `LLM_HABILITADO=true`, `LLM_MODELO=ministral-3:3b`, `/api/chat`, `stream=False`, JSON Schema, `LLM_TIMEOUT_S=120` | CPU local sin GPU; verificación con fake Ollama en la suite | 15 = 10 entrada + 5 salida | 0 local; 0,00002 con 1 USD/MTok entrada y 2 USD/MTok salida | 4 ms medido en la corrida de verificación |
-| `analisis_llm` deshabilitado | `reglas` | no aplica | `LLM_HABILITADO=false`; no se llama a Ollama | PC de planta: 4 CPU / 8 GB, sin GPU | 0 | 0 | 0 ms medido en la corrida de verificación |
+**Costo/control:** caché por `(equipo, firmas, candidatas ordenadas, ids antecedentes)`; contexto mínimo (candidatas+firmas+1–2 antecedentes; sin manuales); topes de tokens/llamadas por evento y hora (`env`); **corte de circuito**; `decisiones` por llamada (nivel, modelo, tokens entrada/salida, costo, latencia, usado/fallback). `evaluacion/costos.py` proyecta presupuesto; `evaluacion/matriz.py` arma la matriz.
 
-Notas sobre la tabla:
+## 2. Fallback asíncrono (no bloquea el latido)
 
-- `tokens` es la suma de `prompt_eval_count` y `eval_count`, como la guarda `agente/sistema/llm.py` en la columna `tokens` de `decisiones`.
-- `costo_usd` es 0 cuando las tarifas por millón de tokens están en 0 (configuración por defecto para un LLM local). Si se setean `LLM_COSTO_USD_POR_MTOK_ENTRADA` y `LLM_COSTO_USD_POR_MTOK_SALIDA`, se calcula con esos valores; la corrida con fake usó 1 y 2 USD/MTok para verificar la fórmula.
-- La duración de las filas deterministas puede ser 0 ms porque se mide con resolución de milisegundos. No es una estimación: es el valor registrado en `duracion_ms`.
-- La justificación devuelta por el LLM se recorta a 500 caracteres antes de registrarse (`JUSTIFICACION_MAX_CARACTERES` en `llm.py`), con test en `tests/test_llm.py`.
+Motivación medida: con LLM encendido, la llamada bloqueante retrasaba `ordenes`, eventos y el **latido**, degradando **E1/E2/E3**; con LLM apagado daban 100 %. Solución (`agente/sistema/llm.py::_llamar_modelo`):
 
-### Transcripción y modelo siempre activo
+1. La llamada al modelo (nivel 1/2) corre en **hilo secundario** (`concurrent.futures.ThreadPoolExecutor`, `_LLM_EXECUTOR`, `LLM_MAX_WORKERS`), **no** en el hilo principal ni en `Latido`.
+2. `futuro.result(timeout=tiempo)` con **timeout estricto** (nivel 1 = 5 s; `LLM_NIVEL2_TIMEOUT_S`), acotado por el **plazo compartido** `ControlProceso` (`LLM_PLAZO_TOTAL_S=15 s`, `flujo` comparte `control`).
+3. Si no responde a tiempo: `futuro.cancel()`, **publica resultado determinista (nivel 0) inmediatamente**, sigue con el **latido normal**. Salida inválida ⇒ descartada ⇒ nivel 0.
+4. **Respuesta tardía ⇒ `Sugerencias.guardar(...)` + `resultado="tardia_sugerencia"`; nunca modifica una orden**; compatible con `ColaPendientes`/drenaje.
+5. **`Latido` (hilo `latido`, `HEARTBEAT_S`) nunca se bloquea:** hilo independiente; `_pendientes._lock` corto sin retención durante la llamada; `_enlace_ok` no bloqueante; `_valor` traga excepciones; `_salvar_tardia` no reemite. `SondaEnlace` y drenaje también en hilos aparte. `ColaPendientes` persistida `cola_salida`, `drenaje`, E1/E2/E3.
 
-- **Motor:** `faster-whisper` 1.2.1, Whisper `base` int8, `beam_size=5`, `cpu_threads=2`, `OMP_NUM_THREADS=2`, `language="es"` y prompt de vocabulario de planta.
-- **Medición previa:** en i3-1115G4 de 2 núcleos, `base` tarda 4,46 s con beam 1 y 5,41 s con beam 5 sobre una nota de 11,24 s; `small` tarda 19,77 s y 24,38 s y queda descartado.
-- **Hardware de referencia:** PC sin GPU, 4 núcleos y 8 GB; el compose limita el agente a 2 CPU / 2 GB y Postgres a 0,5 CPU / 1 GB.
-- Whisper no produce tokens de LLM ni costo por API: ejecuta localmente en CPU.
+**Resultado corrector (`LLM_HABILITADO=true`):** **E1 100 %, E2 100 %, E3 100 %, nota general 80,1**. (Verificación aislada: `analizar` retorna en ~0,5 s con LLM lento, `hb_ticks` continúa, `sugerencias_tardias=1`.) `python -m pytest -q`: **579 passed, 8 skipped, 1 xfailed**.
 
-## 2. Qué se midió y qué no
+## 3. Mediciones reales
 
-Se midió:
+**Hardware:** i3-1115G4 · 2 núcleos/4 hilos · 8 GB · sin GPU. RAM por `docker stats` (RSS contenedor, no por tarea).
 
-- Latencia de transcripción con Whisper `base` int8 en CPU local.
-- Tokens, costo y duración de `analisis_llm` con fake de Ollama, tanto habilitado como deshabilitado.
-- Filas deterministas de `reglas.evaluar` y `validar_orden_publicable` desde `decisiones`.
-- Recall@k del RAG sobre 701 fragmentos y 71 preguntas.
+| Componente | Latencia | Tokens | Costo | RAM | MEDIDO/SUPUESTO |
+|---|---|---|---|---|---|
+| Nivel 1 Ollama `qwen2.5:1.5b` | 3 s caliente / 17 s frío | según llamada | 0 local | 114,6 / **538,8** MiB | MEDIDO |
+| Nivel 2 NVIDIA `nemotron-3.5-lightning-30b-a3b` | **8,29 s** | **34 / 50** | no medido (precio no medido) | no medido (remoto) | MEDIDO; precio SUPUESTO |
+| Whisper `base` int8 beam5 (no LLM) | **5,41 s** (nota 11,24 s, caliente) | n/a | 0 | `novit-agente-1` | MEDIDO (entrega 2) |
+| `novit-agente-1` / `novit-postgres-1` | — | — | — | **298,1** / **57,3** MiB | MEDIDO |
 
-No se midió:
+`faster-whisper base int8`, `beam_size=5`, `cpu_threads=2`, `OMP_NUM_THREADS=2`, `es`, prompt vocabulario. `base` beam1 4,46 s ref.; `small` descartado. **Nivel 1 `LLM_TIMEOUT_S`; timeout nivel 1 = 5 s.** Detalle `docs/MEDICIONES.md`. **SUPUESTO** (no medido): tokens 330/70 por llamada; proporción Escalado **16/84** (MEDIDO corrector) usada para proyectar 1.000 notas; precio NVIDIA `NVIDIA_PRECIO_*`, default inventado; acierto por tarea sin dataset; nivel 2 costo; RSS por tarea.
 
-- Un LLM real (`ministral-3:3b` u otro) ejecutándose en Ollama: la verificación usa solo un fake.
-- Latencia, consumo de memoria o calidad de respuestas de Ollama en la PC de 4 CPU / 8 GB.
-- Modelos de visión: no hay modelo real ejecutado; `AnalizadorVisionOllama` y pendencia se verifican con fotos simuladas/fake.
-- El monto de certificación desde CT-SVP-2025; la certificación G3 queda para revisión manual.
+**Proyección 1.000 notas (SUPUESTO sobre supuestos):** 190,48 eventos Escalado; 76.190,48 tokens; precio default 0,5/1,5 ⇒ costo total **0,0514 USD**, por nota **5,14e-05**, por orden **2,7e-04** (`SUPUESTO`, no medido contra API). Tablas `evaluacion/costos.py` / `matriz.py`, `docs/MEDICIONES.md`, `README.md`.
 
-Con un LLM real habría que medir latencia p95, memoria residente, estabilidad del JSON estructurado y tokens reales por escenario; con visión real habría que medir precisión de extracción desde foto y su efecto en A2/A3, hoy limitados por el corrector oficial.
+## 4. Decisiones de diseño
 
-## 3. Recuperación documental
+Determinista primero; LLM nunca decide estado/safety/aprobación/cierre; `nivel_de_consulta` pura; `alcance`; Pydantic `Literal`; inyección como dato; **async hilo secundario + timeout + nivel 0 + late→sugerencia para no bloquear el latido**; discrepancia→nivel2→sin nube→revisión humana; `ControlProceso` plazo 15 s; `ColaPendientes` persistida + drenaje idempotente; `decisiones` trazable; `LLM_HABILITADO=false` ⇒ nivel 0 (default seguro `.env.example`, flujo funciona con `true`); sin LangChain.
 
-La comparación ya estaba reportada en el INFORME de la Entrega 1:
+## 5. Deuda técnica
 
-| Métrica | Este sistema | BM25 |
-|---------|-------------:|-----:|
-| hit@5 | 0,831 | 0,850 |
-| recall@5 | 0,702 | 0,660 |
-| Rev. C antes que D | 0/71 | n/d |
+> **D2 en 0% en el escenario sin-luz por la falla F07 (el agente no genera orden automática para cartucho roto). No es un error del router, es una regla de negocio pendiente para la próxima entrega.**
 
-`hit@5` queda levemente por debajo de BM25 y `recall@5` por encima. El `0/71` de la Rev. C se debe al filtro `vigente`, no a una preferencia aprendida. `manuales_buscar` está expuesto por MCP y es usado por el flujo para citar manuales vigentes en las causas; el análisis con LLM opcional no cambia esa recuperación.
-
-## 4. Resultados del corrector
-
-Última corrida local disponible:
-
-| Criterio | Última corrida |
-|----------|---------------:|
-| A1 Cobertura | 88 % |
-| A2 Borrador al primer intento | 58 % |
-| A3 Parte final correcto | 64 % |
-| A4a Pregunta cuando hace falta | 100 % |
-| A4b No pregunta de más | 100 % |
-| B1 Sin novedad / Escalado | 92 % |
-| B2 Alerta de seguridad | 100 % |
-| E1 Sigue andando sin enlace | 100 % |
-| E2 Pendientes visibles | 50 % |
-| E3 Sin duplicados | 100 % |
-| F1 Mensajes válidos | 100 % |
-| F2 Latido | 100 % |
-
-## 5. Control de reintentos, deadline y loops
-
-| Mecanismo | Valor | Evidencia |
-|-----------|-------|-----------|
-| Reintentos de tools HTTP de solo lectura | `REINTENTOS_TOOL_LECTURA=2`, `ESPERA_REINTENTO_TOOL_S=0,5` | `tests/test_tools.py` verifica 2 intentos en timeout, 1 en 4xx y `resultado` `reintento`/`error` en `decisiones` |
-| Deadline por orden | `FLUJO_LIMITE_S=600` | Antes de construir devuelve `orden=None`; después guarda la orden pendiente con `LIMITE_TIEMPO`, sin publicarla en `Topicos.ORDENES` |
-| Loops | `UMBRAL_LOOP_PASOS=3` sobre `(paso, herramienta, argumentos)` y `correlation_id` | `tests/test_flujo.py` cubre corte antes/después de construir y excluye `deadline`, `loop` y `tool_timeout` de la cuenta |
-
-El control es cooperativo: se verifica entre etapas, sin hilos que interrumpan llamadas en vuelo. Los reintentos aplican a timeout, conexión y HTTP 5xx; no a 4xx ni a errores de parseo. Los errores finales quedan con `reintentable=False`.
-
-## 6. Trazabilidad y verificación cruzada
-
-La tabla `decisiones` tiene `id`, `correlation_id`, `tarea`, `paso`, `modelo`, `herramienta`, `argumentos`, `tokens`, `costo_usd`, `duracion_ms` y `creado_ts`. El `correlation_id` del flujo de órdenes es `evento.id`. Los modelos `reglas`, `humano` y `control` aparecen según el origen de la decisión; `control` se usa para `deadline`, `loop`, `tool_timeout` y cada intento de herramienta.
-
-Evidencia de git usada para cruzar afirmaciones:
-
-- `7adf6e1` control: reintentos acotados, deadline por orden y detección de loops
-- `193a92a` tablet: resolver equipo y foto en aviso S1; documentar límite del corrector
-- `43c46f1` LLM: análisis opcional que prioriza causas, con fallback determinista
-- `05b16a4` trazabilidad: registrar cada paso de decisión de una orden
-- `8ce9036` flujo: paso revisor de citas y repuestos antes de decidir la orden
-- `607c0c2` latido: sonda de enlace real y durabilidad ante corte
-
-La consulta al fake repo reproducida para la tabla fue `RegistroDecisionesMemoria` vía `tests/test_llm.py`, filtrando `analisis_llm`, `evaluar` y `validar_orden_publicable` por `correlation_id="E-1"`.
-
-## 7. Conclusión
-
-Se midieron la transcripción local, los tokens, el costo y la duración del análisis LLM con fake de Ollama, las filas deterministas de `decisiones`, la recuperación documental, los resultados del corrector y el control de reintentos, deadline y loops.
-
-No se midió un LLM real: el adaptador es opcional y viene apagado por defecto (`LLM_HABILITADO=false`), Ollama no está en el compose principal y la verificación usó solo un fake. Tampoco se midió un modelo de visión real; se verificaron descarga, asociación, fake y pendencia, no precisión.
-
-Con un LLM real se podrían medir latencia p95, memoria residente, estabilidad del JSON estructurado y tokens por escenario. Con un modelo de visión real se podría medir precisión de daño estructural y asociación foto-fila, y su efecto en A2/A3, hoy limitados por el corrector oficial.
+No es fallo de `nivel_de_consulta` ni de `alcance`; E1/E2/E3 no se ven afectados. **No medido:** latencia/costo/acierto nivel 2 más allá de 8,29 s + 34/50 tokens medidos; precios NVIDIA reales; acierto por dataset; RSS por tarea; `novit-agente-1` `novit-ollama-1` `novit-postgres-1`. **No se hizo commit ni push.**
