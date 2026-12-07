@@ -8,7 +8,7 @@ Trabajo práctico · Academia Novit 2026 · Tono académico y honesto. **Solo se
 El agente conserva un **camino crítico determinista** y suma un LLM **opcional**, desacoplado. Tres niveles, decididos por **código determinista, nunca por un modelo** (`agente/sistema/router.py::nivel_de_consulta`, función pura sin I/O; **sin LangChain**):
 
 - **Nivel 0 (reglas):** causas `causas_probables`, historial, `reglas.evaluar`, `validar_orden_publicable`, `seguridad`, parte, aprobación, cierre. Candidato único o separado, o ambigüedad sin información adicional (p. ej. solo vibración → I-VIB). Latencia ~0, costo 0. **Respuesta por defecto.**
-- **Nivel 1 (local, Ollama `qwen2.5:1.5b`, `http://ollama:11434`):** solo con **ambigüedad + texto libre sin resolver** + `LLM_HABILITADO=true` + presupuesto. No requiere enlace. **Timeout estricto 5 s** (`LLM_NIVEL1_TIMEOUT_S`). `LLM_HABILITADO=false` ⇒ todo nivel 0.
+- **Nivel 1 (local, Ollama `qwen3.5:2b`, `http://ollama:11434`):** solo con **ambigüedad + texto libre sin resolver** + `LLM_HABILITADO=true` + presupuesto. No requiere enlace. **Timeout estricto 5 s** (`LLM_NIVEL1_TIMEOUT_S`). `LLM_HABILITADO=false` ⇒ todo nivel 0. E4-15 reducido cambia el repo default; el modelo debe existir en Ollama (sin descarga automática); no se midió latencia p50/p95, RAM, JSON válido ni top-1 de `qwen3.5:2b`.
 - **Nivel 2 (nube, NVIDIA `nemotron-3.5-lightning-30b-a3b`):** solo si nivel 1 propone un **primero distinto** del determinista, **falla**, **excede su tiempo**, o **hay fotos**, **y** hay `enlace_ok` + presupuesto. Endpoint/modelo fijos por configuración; nada de la entrada los cambia.
 - **Discrepancia sin nube:** se conserva el resultado **determinista** y la orden va a **revisión humana** con motivo; no se adivina. **Alerta de seguridad, parte, reglas de aprobación y cierre NUNCA pasan por el router.**
 
@@ -32,9 +32,12 @@ Motivación medida: con LLM encendido, la llamada bloqueante retrasaba `ordenes`
 
 **Hardware:** i3-1115G4 · 2 núcleos/4 hilos · 8 GB · sin GPU. RAM por `docker stats` (RSS contenedor, no por tarea).
 
+**E4-15 reducido:** el repo default local pasa a `qwen3.5:2b`; se verificó presencia del artefacto en `ollama list`, **no se midieron latencia p50/p95, eval_count, prompt_eval_count, tokens/s, RAM, JSON válido, top-1, embeddings ni dimensionado**. No se reasignan las mediciones anteriores a `qwen3.5:2b`. Se re-corrieron `tormenta-perfecta`, `fuga-sin-enlace`, `sin-luz`, `ataque`, con resultados scenario-only en `docs/MEDICIONES.md`. Modelos por perfil y estado medido/no medido: `docs/MEDICIONES.md`.
+
 | Componente | Latencia | Tokens | Costo | RAM | MEDIDO/SUPUESTO |
 |---|---|---|---|---|---|
-| Nivel 1 Ollama `qwen2.5:1.5b` | 3 s caliente / 17 s frío | según llamada | 0 local | 114,6 / **538,8** MiB | MEDIDO |
+| Nivel 1 repo default Ollama `qwen3.5:2b` | no medido | no medido | `0` local configurado; consumo no medido | no medido | no medido; sólo artefacto verificado |
+| Histórico Nivel 1 Ollama `qwen2.5:1.5b` | 3 s caliente / 17 s frío | según llamada | 0 local | 114,6 / **538,8** MiB | MEDIDO (default anterior) |
 | Nivel 2 NVIDIA `nemotron-3.5-lightning-30b-a3b` | **8,29 s** | **34 / 50** | no medido (precio no medido) | no medido (remoto) | MEDIDO; precio SUPUESTO |
 | Whisper `base` int8 beam5 (no LLM) | **5,41 s** (nota 11,24 s, caliente) | n/a | 0 | `novit-agente-1` | MEDIDO (entrega 2) |
 | `novit-agente-1` / `novit-postgres-1` | — | — | — | **298,1** / **57,3** MiB | MEDIDO |

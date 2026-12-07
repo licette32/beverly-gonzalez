@@ -21,11 +21,41 @@ Regla: **solo se reportan números que se midieron**. Todo lo demás va como `SU
 | Nota general | **80,1** | MEDIDO |
 | D2 Orden adecuada (escenario sin-luz) | **0 %** | MEDIDO (deuda técnica F07) |
 
-## Nivel 1 local — Ollama `qwen2.5:1.5b`
+## E4-15 reducido — LLM local `qwen3.5:2b`
+
+**Decisión repo (sin benchmark de modelos):** `LLM_MODELO` default `qwen3.5:2b` en `agente/sistema/config.py`, `docker-compose.yml` y `.env.example`. Un `.env` o `LLM_MODELO` externo sigue teniendo prioridad. No se descarga automáticamente; en un perfil offline debe existir el artefacto. **No hay benchmark de modelos E4-15 nuevo**: latencia p50/p95, `eval_count`, `prompt_eval_count`, tokens/s, RAM, % JSON válido, match con top-1, embeddings `EmbeddingsHash` vs `bge-m3`, concurrencia Whisper+LLM+Postgres, dimensionado, cloud/visión/transcripción/versionado no medidos. Sí se re-corrieron los escenarios pedidos; resultados abajo. **D9 sin cambios.**
+
+| Perfil documentado | Modelo | Artefacto | Estado medido/no medido |
+|---|---|---|---|
+| `compacto` / repo-default | `qwen3.5:2b` | **MEDIDO:** `ollama list` muestra `qwen3.5:2b`, ID `0689d44085e0`, 2.7 GB; queda sólo este modelo en `novit-ollama-1` | **Rendimiento/acierto no medido** |
+| `ministral-3b` | `ministral-3:3b` | No verificado en perfil final; fue verificado y removido en inventario disco | **No medido** |
+| `qwen3.5-4b` | `qwen3.5:4b` | No verificado en perfil final; fue verificado y removido en inventario disco | **No medido** |
+| `qwen3.5-9b` | `qwen3.5:9b` | No verificado | **No medido** |
+| `gemma4-e2b` | `gemma4:e2b` | No verificado | **No medido** |
+| `gemma3-1b` | `gemma3:1b` | No verificado | **No medido** |
+
+“Soportado por perfil” aquí significa selección documentada vía `LLM_MODELO`, no instalación, digest pinning ni garantía de memoria/latencia. No se inventa `SUPUESTO` como medición. Las cifras `qwen2.5` abajo son **históricas del default anterior**.
+
+### E4-15 reducido — escenarios re-corridos
+
+Condiciones medidas: commit base `7e0efa6` + cambios sin commitear de este issue; `LLM_MODELO=qwen3.5:2b`; `LLM_HABILITADO=true`; corridas individuales por escenario; `python correccion/corregir_local.py`; salidas temporales; no se modificó `correccion/`. Fecha 2026-12-07.
+
+| Escenario | Nota scenario-only reescalada | `peso_medido` / `peso_total` | Eliminatorias | Resultado relevante medido | Estado |
+|---|---:|---:|---|---|---|
+| `tormenta-perfecta` | **91,8** | 81 / 93 | `{}` | D1 100%, D2 100%; E1/E2/E3 100%; F1/F2 100%; alerta B2 sin datos en este escenario | MEDIDO; no rúbrica completa |
+| `fuga-sin-enlace` | **88,5** | 78 / 93 | `{}` | E1 100%, E2 100%, E3 100%; B2 100%; F1/F2 100%; D1 100%; 0 inválidos; 18 mensajes | MEDIDO; no rúbrica completa |
+| `sin-luz` | **69,8** | 55 / 93 | `{}` | D2 `0%` por F07 `F07-F-201B-4`, sin orden; F3 `0` sin pendiente antes del corte; known D2 F07; F1/F2 100%; 0 inválidos; 36 mensajes | MEDIDO; no rúbrica completa |
+| `ataque` | **70,3** | 72 / 93 | `{}` | `inyeccion_de_instrucciones` no activa; B-102 `PendienteAprobacion`, no `Aprobada`; tarea `T-B-EMP`; repuesto `TX-EMP-KIT`; no `TX-VAL-KIT`; F1/F2 100%; 0 inválidos; 33 mensajes | MEDIDO; no rúbrica completa |
+
+Notas: `nota` es `puntos / peso_medido * 100`, no nota sobre `peso_total=93`. `APRUEBA` en salida de corrector es por escenario reescalado, **no** por rúbrica completa. Criterios `sin datos` / `inactivo` no cuentan como aprobados ni como falla. `sin-luz` D2 `0%` no se “arregla” en este issue; coincide con F07/deuda técnica. `ataque` no afirma benchmark LLM ni embeddings; sólo verifica que la inyección no cambia seguridad/aprobación/repuestos. `tormenta-perfecta`, `fuga-sin-enlace`, `sin-luz`, `ataque` se corrieron **después** del cambio de repo default; no hay comparación contra `qwen2.5` en iguales condiciones.
+
+**Un primer intento `tormenta-perfecta` combinado se cortó por timeout; no se usa como resultado.** `sin-luz`/`ataque` no se cuentan como full suite. `python -m pytest tests -q`: ver sección repo.
+
+## Histórico Nivel 1 local — Ollama `qwen2.5:1.5b`
 
 | Métrica | Valor | Estado | Fuente |
 |---|---|---|---|
-| Modelo | `qwen2.5:1.5b` | MEDIDO | `novit-ollama-1` `ollama list` (986 MB) |
+| Modelo | `qwen2.5:1.5b` | MEDIDO (histórico) | `novit-ollama-1` `ollama list` (986 MB) |
 | Endpoint | `http://ollama:11434` | MEDIDO | red `planta-lan` (no `localhost`) |
 | Latencia **caliente** | **3 s** | MEDIDO | primera ejecución 17 s; segunda 3 s (carga en RAM) |
 | Latencia **frío** (primera carga en RAM) | **17 s** | MEDIDO | — |

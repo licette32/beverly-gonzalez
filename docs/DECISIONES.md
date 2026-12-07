@@ -273,3 +273,13 @@ El primer paso es un servicio `agente` que se conecta al broker, valida los mens
 
 
 **Nota Entrega 3:** El default sigue siendo `LLM_HABILITADO=false` por seguridad, pero el flujo está verificado y funciona correctamente con `LLM_HABILITADO=true` (ver D21 y el INFORME).
+
+## E4-15 reducido. LLM local `qwen3.5:2b`
+
+**Decisión:** usar `qwen3.5:2b` como repo default para nivel 1 local. Se unifica `agente/sistema/config.py`, `docker-compose.yml` y `.env.example`. Un `LLM_MODELO` externo o `.env` explícito sigue teniendo prioridad. El artefacto local fue verificado con `ollama list`; **no se midió rendimiento**. No se descarga automáticamente; perfiles offline deben preinstalar el modelo. No se cambia `LLM_HABILITADO`, por seguridad queda `false` en `.env.example`; el compose principal ya trae `${LLM_HABILITADO:-true}`.
+
+**Alternativas soportadas por perfil (no medidas):** `ministral-3:3b`, `qwen3.5:4b`, `qwen3.5:9b`, `gemma4:e2b`, `gemma3:1b`, además de `qwen3.5:2b`, seleccionando `LLM_MODELO` si el artefacto existe. `qwen2.5:1.5b` queda como **medición histórica del default anterior**, no como repo default. Detalle `docs/MEDICIONES.md`.
+
+**Por qué:** scope reducido E4-15 tras no poder completar benchmark de modelos; la elección la hace el usuario, no el LLM. `qwen3.5:2b` se elige como repo default; **SUPUESTO/no medido:** calidad, JSON válido, top-1, latencia p50/p95, tokens, RAM, concurrencia, dimensionado. No se afirma que los modelos no corridos funcionen. `tormenta-perfecta`, `fuga-sin-enlace`, `sin-luz`, `ataque` sí se re-corrieron; resultados scenario-only `docs/MEDICIONES.md`. No se cambia embeddings; **D9 sin cambios**. `EmbeddingsHash` y `vector(4096)` siguen vigentes; no `bge-m3`, no `D9` update.
+
+**Fuera de alcance no aplicado:** nube C2 / `nemotron-3.5-lightning-30b-a3b`, visión V2 NVIDIA, `VISION_MODELO`, transcripción T1 con revisión de artefacto `faster-whisper` `base` int8, versionado E4-10 (tag `ollama/ollama`, digests, `temperature`, `seed`, `num_ctx`, `num_predict`, `num_thread`, `keep_alive`). **Contradicción encontrada:** repo actual no implementa esos pins ni expone todos esos knobs; no se adaptan en este cambio reducido. `docker-compose.llm.yml` Ollama `ollama/ollama:latest`, `OLLAMA_CPUS=4`, `OLLAMA_MEMORY=6g` no se cambia; **SUPUESTO/no verificado** contra presupuesto total 4 CPU / 8 GiB con agente+Postgres si el perfil Ollama se suma. `VISION_MODELO` actual no es V2 NVIDIA sólo por este cambio.
