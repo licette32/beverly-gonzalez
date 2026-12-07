@@ -3,6 +3,9 @@ planta_contrato @ git+https://github.com/NovitSoftware/academia2026-tp.git@ab65b
 faster-whisper==1.2.1
 psycopg[binary]>=3.2,<4
 mcp==1.30.0
+langchain
+langchain-ollama
+langchain-nvidia-ai-endpoints
 pyyaml>=6.0
 pydantic>=2.0
 pytest>=7.0

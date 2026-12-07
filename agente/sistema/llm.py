@@ -3,9 +3,10 @@
 Nivel lo decide `router.nivel_de_consulta` (código determinista, nunca un
 modelo). Nivel 1 = LLM local; nivel 2 = nube. Si hay discrepancia y no hay
 nube: se conserva el resultado determinista y la orden va a revisión humana
-con el motivo. No se adivina. Sin LangChain.
+con el motivo. No se adivina.
 
 Alerta de seguridad, parte, reglas de aprobación y cierre NUNCA pasan por aquí.
+LangChain sólo adapta el cliente si LANGCHAIN_HABILITADO=true; sin tools.
 """
 
 from __future__ import annotations
@@ -28,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import alcance
 from .config import (
+    LANGCHAIN_HABILITADO,
     LLM_API_KEY,
     LLM_BASE_URL,
     LLM_CIRCUITO_FALLOS,
@@ -354,7 +356,17 @@ class AnalizadorLLM:
         self._base_url = base_url
         self._local = host_es_local(base_url)
         self._modelo = modelo
-        self._cliente = cliente or ClienteOllama(base_url, api_key, timeout_s)
+        if LANGCHAIN_HABILITADO:
+            from .llm_langchain import ClienteLangChain
+
+            self._cliente = cliente or ClienteLangChain(
+                nivel=1,
+                base_url=base_url,
+                api_key=api_key,
+                timeout_s=timeout_s,
+            )
+        else:
+            self._cliente = cliente or ClienteOllama(base_url, api_key, timeout_s)
         self._costo_entrada = costo_entrada
         self._costo_salida = costo_salida
         self._timeout_s = timeout_s
@@ -365,11 +377,25 @@ class AnalizadorLLM:
         self._nube_modelo = nube_modelo
         self._nube_timeout_s = nube_timeout_s
         self._nube_local = host_es_local(nube_base_url)
-        self._cliente_nube = cliente_nube or (
-            ClienteOllama(nube_base_url, nube_api_key, nube_timeout_s)
-            if nube_base_url
-            else None
-        )
+        if LANGCHAIN_HABILITADO:
+            from .llm_langchain import ClienteLangChain
+
+            self._cliente_nube = cliente_nube or (
+                ClienteLangChain(
+                    nivel=2,
+                    base_url=nube_base_url,
+                    api_key=nube_api_key,
+                    timeout_s=nube_timeout_s,
+                )
+                if nube_base_url
+                else None
+            )
+        else:
+            self._cliente_nube = cliente_nube or (
+                ClienteOllama(nube_base_url, nube_api_key, nube_timeout_s)
+                if nube_base_url
+                else None
+            )
         # Presupuesto.
         self._max_tokens_por_llamada = max(1, int(max_tokens_por_llamada))
         self._max_llamadas_por_evento = max(0, int(max_llamadas_por_evento))
