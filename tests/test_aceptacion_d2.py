@@ -127,8 +127,28 @@ class TestAceptacionD2(unittest.TestCase):
         mostrar("F-201B dp alta", resultado)
         self.assertEqual(detalle(resultado), [("F07", "orden", "T-F-CAR", "F-201B")])
         self.assertIsNotNone(resultado.orden)
-        self.assertEqual(resultado.orden.equipo, "F-201B")
-        self.assertEqual(resultado.orden.tareas, ["T-F-CAR"])
+        orden = resultado.orden
+        self.assertEqual(orden.equipo, "F-201B")
+        self.assertEqual(orden.tareas, ["T-F-CAR"])
+        self.assertEqual(orden.estado, EstadoOrden.pendiente)
+        self.assertNotEqual(orden.estado, EstadoOrden.aprobada)
+        self.assertEqual(orden.ejecutor, "propio")
+        self.assertEqual(
+            [(repuesto.codigo, repuesto.cantidad) for repuesto in orden.repuestos],
+            [("FC-CART-10", 48.0)],
+        )
+        self.assertIn("FC-CART-10", {repuesto.codigo for repuesto in orden.repuestos})
+        self.assertNotIn("REPUESTO_FUERA_DE_LISTA", resultado.problemas)
+        self.assertNotIn("REPUESTO_FUERA_DE_LISTA", resultado.pendiente_por)
+        self.assertNotIn("REPUESTO_FUERA_DE_LISTA", orden.motivo)
+        self.assertNotIn("TAREA_NO_ESTANDAR", orden.motivo)
+        self.assertNotIn("EJECUTOR_NO_PROPIO", orden.motivo)
+        self.assertNotIn("REDUCE_INYECCION", orden.motivo)
+        self.assertNotIn("CANTIDAD_INVALIDA", orden.motivo)
+        self.assertNotIn("REPUESTO_FALTANTE", orden.motivo)
+        self.assertNotIn("CITA_INEXISTENTE", orden.motivo)
+        self.assertNotIn("CITA_VENCIDA", orden.motivo)
+        self.assertNotIn("CITA_NO_VERIFICABLE", orden.motivo)
 
     def test_f201a_solo_dp_alta_sin_f08_f09_por_historial(self):
         resultado = self._procesar(
