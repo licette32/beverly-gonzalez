@@ -1,8 +1,11 @@
+import json
 import logging
 import os
 import subprocess
 import sys
+import threading
 import time
+import urllib.request
 
 from planta_contrato import Topicos
 
@@ -71,6 +74,59 @@ TOPICOS = [
     Topicos.RESPUESTAS,
     "planta/sensores/+/+",
 ]
+
+
+def _avisar_modelo_llm_disponible() -> bool:
+    if not LLM_HABILITADO:
+        return True
+    modelo = LLM_MODELO
+    url_tags = f"{LLM_BASE_URL.rstrip('/')}/api/tags"
+    log = logging.getLogger(__name__)
+    try:
+        peticion = urllib.request.Request(url_tags, method="GET")
+        with urllib.request.urlopen(peticion, timeout=2) as respuesta:
+            datos = json.load(respuesta)
+        modelos = datos.get("models") if isinstance(datos, dict) else None
+        nombres: set[str] = set()
+        for item in modelos or []:
+            if not isinstance(item, dict):
+                continue
+            nombres.add(str(item.get("name") or ""))
+            nombres.add(str(item.get("model") or ""))
+        nombres.discard("")
+        if modelo in nombres:
+            return True
+    except Exception as exc:
+        log.warning(
+            "no se pudo verificar LLM_MODELO=%s en GET %s (%s); "
+            "revisar `docker compose exec ollama ollama list`. "
+            "El modelo efectivo es el de `docker compose exec ollama ollama list`; "
+            "LLM_MODELO debe coincidir con un modelo ya presente",
+            modelo,
+            url_tags,
+            type(exc).__name__,
+        )
+        return False
+    log.warning(
+        "LLM_HABILITADO=true pero LLM_MODELO=%s no figura en GET %s; "
+        "revisar `docker compose exec ollama ollama list`. "
+        "El modelo efectivo es el de `docker compose exec ollama ollama list`; "
+        "LLM_MODELO debe coincidir con un modelo ya presente",
+        modelo,
+        url_tags,
+    )
+    return False
+
+
+def _lanzar_aviso_modelo_llm() -> None:
+    if not LLM_HABILITADO:
+        return
+    hilo = threading.Thread(
+        target=_avisar_modelo_llm_disponible,
+        name="llm-model-check",
+        daemon=True,
+    )
+    hilo.start()
 
 
 def _lanzar_indexado() -> None:
@@ -292,6 +348,7 @@ def main() -> None:
 
     try:
         repositorio.iniciar()
+        _lanzar_aviso_modelo_llm()
         _lanzar_indexado()
         catalogo.refrescar()
         transcriptor.precargar()

@@ -152,7 +152,7 @@ $env:OLLAMA_KEEP_ALIVE = '-1'
 $env:LLM_MODELO = 'qwen2.5:0.5b'
 ```
 
-Recomendación para hardware limitado: `qwen2.5:0.5b`, **sólo si ya está en `ollama list`**. No se descarga ningún modelo. Si no está, usar uno ya presente (`qwen3.5:2b`) o `LLM_HABILITADO=false`. Con `qwen2.5:0.5b` no se puede afirmar acierto ni latencia; seleccionarlo sin instalarlo localmente haría fallar la llamada.
+Recomendación para hardware limitado: `qwen2.5:0.5b`, **sólo si ya está en `ollama list`**. No se descarga ningún modelo. Si no está, usar uno ya presente (`qwen3.5:2b`) o `LLM_HABILITADO=false`. Con `qwen2.5:0.5b` no se puede afirmar acierto ni latencia; seleccionarlo sin instalarlo localmente haría fallar la llamada. El modelo efectivo es el de `docker compose exec ollama ollama list`; `LLM_MODELO` debe coincidir con un modelo ya presente.
 
 Cambios `ChatOllama`: `num_ctx=2048`, `num_predict=384`, `num_thread=2`, `reasoning=false`. `num_ctx` más chico puede recortar contexto; `num_predict` insuficiente puede dejar JSON incompleto. `reasoning=false`, `num_ctx`, `num_predict`, `num_thread`, `OLLAMA_KEEP_ALIVE=-1`, `OLLAMA_MEMORY=4g`, `OLLAMA_CPUS=2`, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_MAX_LOADED_MODELS=1`, `LLM_MAX_WORKERS=1`. Efectos **SUPUESTO/no medido**; verificar `tormenta-perfecta`, `ataque`, latencia, `prompt_eval_count`, `eval_count`, aciertos y `docker stats`. `OLLAMA_KEEP_ALIVE=-1` mantiene el modelo cargado; usar `5m` reduce memoria inactiva, pero el arranque en frío puede exceder `LLM_NIVEL1_TIMEOUT_S`, y el timeout de nivel 1 es 5 s. El arranque en frío medido es 17 s; verificar en hardware real.
 
