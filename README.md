@@ -148,15 +148,15 @@ $env:OLLAMA_CPUS = '2'
 $env:OLLAMA_MEMORY = '4g'
 $env:OLLAMA_NUM_PARALLEL = '1'
 $env:OLLAMA_MAX_LOADED_MODELS = '1'
-$env:OLLAMA_KEEP_ALIVE = '5m'
+$env:OLLAMA_KEEP_ALIVE = '-1'
 $env:LLM_MODELO = 'qwen2.5:0.5b'
 ```
 
 Recomendación para hardware limitado: `qwen2.5:0.5b`, **sólo si ya está en `ollama list`**. No se descarga ningún modelo. Si no está, usar uno ya presente (`qwen3.5:2b`) o `LLM_HABILITADO=false`. Con `qwen2.5:0.5b` no se puede afirmar acierto ni latencia; seleccionarlo sin instalarlo localmente haría fallar la llamada.
 
-Cambios `ChatOllama`: `num_ctx=2048`, `num_predict=384`, `num_thread=2`, `reasoning=false`. `num_ctx` más chico puede recortar contexto; `num_predict` insuficiente puede dejar JSON incompleto. `reasoning=false`, `num_ctx`, `num_predict`, `num_thread`, `OLLAMA_KEEP_ALIVE=5m`, `OLLAMA_MEMORY=4g`, `OLLAMA_CPUS=2`, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_MAX_LOADED_MODELS=1`, `LLM_MAX_WORKERS=1`. Efectos **SUPUESTO/no medido**; verificar `tormenta-perfecta`, `ataque`, latencia, `prompt_eval_count`, `eval_count`, aciertos y `docker stats`. `OLLAMA_KEEP_ALIVE=5m` reduce inactivo vs. mantener modelo cargado.
+Cambios `ChatOllama`: `num_ctx=2048`, `num_predict=384`, `num_thread=2`, `reasoning=false`. `num_ctx` más chico puede recortar contexto; `num_predict` insuficiente puede dejar JSON incompleto. `reasoning=false`, `num_ctx`, `num_predict`, `num_thread`, `OLLAMA_KEEP_ALIVE=-1`, `OLLAMA_MEMORY=4g`, `OLLAMA_CPUS=2`, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_MAX_LOADED_MODELS=1`, `LLM_MAX_WORKERS=1`. Efectos **SUPUESTO/no medido**; verificar `tormenta-perfecta`, `ataque`, latencia, `prompt_eval_count`, `eval_count`, aciertos y `docker stats`. `OLLAMA_KEEP_ALIVE=-1` mantiene el modelo cargado; usar `5m` reduce memoria inactiva, pero el arranque en frío puede exceder `LLM_NIVEL1_TIMEOUT_S`, y el timeout de nivel 1 es 5 s. El arranque en frío medido es 17 s; verificar en hardware real.
 
-**Límites `docker-compose.yml` + `docker-compose.llm.yml`:** `agente` `cpus=2`, `memory=2g`; `postgres` `cpus=0.5`, `memory=1g`. `agente`+Postgres `2.5 CPU` + `3 GiB`. Con Ollama `2` + `4g`, `agente`+Postgres+Ollama `4.5 CPU` + `7 GiB`; **no se afirma** cumplir `4` + `8` total con `planta-*`. Verificar `docker stats`, otros servicios y re-budgetar `agente`/`postgres`/Ollama; no subir límites por contenedor. Sin Ollama (`LLM_HABILITADO=false`, no iniciarlo), `agente`+Postgres queda en `2.5` + `3`; esto no apaga `faster-whisper`, `VISION`, `PHOTO`, `RAG`, checkpoint ni resto salvo lo indicado.
+**Límites `docker-compose.yml` + `docker-compose.llm.yml`:** `agente` `cpus=1.5`, `memory=1g`; `postgres` `cpus=0.5`, `memory=512m`. `agente`+Postgres `2.0 CPU` + `1.5 GiB`. Con Ollama `2` + `4g`, `agente`+Postgres+Ollama `4.0 CPU` + `5.5 GiB`; memoria por límites `5.5g`, con `4.0 CPU`. **Suma de CPU `4.0`; memoria por límites `5.5g`.** Cumplir `4` + `8` total con `planta-*` sólo si el resto de servicios no supera `memoria restante 2.5g` y `CPU disponible`; verificar `docker stats`, `planta-*`, otros servicios y no subir por contenedor. Sin Ollama (`LLM_HABILITADO=false`, no iniciarlo), `agente`+Postgres queda en `2.0` + `1.5`; esto no apaga `faster-whisper`, `VISION`, `PHOTO`, `RAG`, checkpoint ni resto salvo lo indicado.
 
 ### Cómo probarlo
 

@@ -45,7 +45,7 @@ def test_ollama_entorno_y_recursos_hardware_limitado() -> None:
 
     assert _compose_default(env["OLLAMA_NUM_PARALLEL"], "OLLAMA_NUM_PARALLEL") == "1"
     assert _compose_default(env["OLLAMA_MAX_LOADED_MODELS"], "OLLAMA_MAX_LOADED_MODELS") == "1"
-    assert _compose_default(env["OLLAMA_KEEP_ALIVE"], "OLLAMA_KEEP_ALIVE") == "5m"
+    assert _compose_default(env["OLLAMA_KEEP_ALIVE"], "OLLAMA_KEEP_ALIVE") == "-1"
     assert _compose_default(limites["cpus"], "OLLAMA_CPUS") == "2"
     assert _compose_default(limites["memory"], "OLLAMA_MEMORY") == "4g"
 
@@ -71,21 +71,29 @@ def test_agente_postgres_dentro_presupuesto_contrato_sin_oversubscription() -> N
     servicios = _compose(COMPOSE)["services"]
     agente = servicios["agente"]["deploy"]["resources"]["limits"]
     postgres = servicios["postgres"]["deploy"]["resources"]["limits"]
+    ollama_compose = _compose(COMPOSE_LLM)["services"]["ollama"]["deploy"]["resources"]["limits"]
 
-    def memoria_gb(valor: str) -> float:
-        match = re.fullmatch(r"(?P<numero>[\d.]+)g", str(valor))
+    def memoria_gib(valor: str) -> float:
+        match = re.fullmatch(r"(?P<numero>[\d.]+)(?P<unidad>[mg])", str(valor))
         assert match, valor
-        return float(match.group("numero"))
+        numero = float(match.group("numero"))
+        return numero / 1024 if match.group("unidad") == "m" else numero
 
     cpus_agente = float(agente["cpus"])
     cpus_postgres = float(postgres["cpus"])
-    memoria_agente = memoria_gb(agente["memory"])
-    memoria_postgres = memoria_gb(postgres["memory"])
+    memoria_agente = memoria_gib(agente["memory"])
+    memoria_postgres = memoria_gib(postgres["memory"])
+    cpus_ollama = float(_compose_default(ollama_compose["cpus"], "OLLAMA_CPUS") or 0)
+    memoria_ollama = memoria_gib(_compose_default(ollama_compose["memory"], "OLLAMA_MEMORY") or "")
 
     assert cpus_agente + cpus_postgres <= 4
     assert memoria_agente + memoria_postgres <= 8
     assert cpus_agente <= 4 and memoria_agente <= 8
     assert cpus_postgres <= 4 and memoria_postgres <= 8
+    assert cpus_agente + cpus_postgres + cpus_ollama == 4.0
+    assert memoria_agente + memoria_postgres + memoria_ollama == 5.5
+    assert memoria_agente + memoria_postgres + memoria_ollama <= 8
+    assert cpus_agente + cpus_postgres + cpus_ollama <= 4
 
 
 def test_chat_ollama_num_ctx_num_predict_num_thread_reasoning_false() -> None:
