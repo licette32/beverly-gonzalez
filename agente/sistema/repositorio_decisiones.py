@@ -38,8 +38,8 @@ class DecisionRegistrada(BaseModel):
     modelo: str
     herramienta: str | None = None
     argumentos: dict[str, Any] = Field(default_factory=dict)
-    tokens: int = 0
-    costo_usd: float = 0.0
+    tokens: int | None = 0
+    costo_usd: float | None = 0.0
     duracion_ms: int = 0
     creado_ts: datetime
 
@@ -54,8 +54,8 @@ class RegistroDecisiones(Protocol):
         modelo: str = MODELO_REGLAS,
         herramienta: str | None = None,
         argumentos: Mapping[str, Any] | None = None,
-        tokens: int = 0,
-        costo_usd: float = 0.0,
+        tokens: int | None = 0,
+        costo_usd: float | None = 0.0,
         duracion_ms: int = 0,
     ) -> None: ...
 
@@ -104,8 +104,8 @@ class RegistroDecisionesMemoria(_BaseDecisiones):
         modelo: str = MODELO_REGLAS,
         herramienta: str | None = None,
         argumentos: Mapping[str, Any] | None = None,
-        tokens: int = 0,
-        costo_usd: float = 0.0,
+        tokens: int | None = 0,
+        costo_usd: float | None = 0.0,
         duracion_ms: int = 0,
     ) -> None:
         id_decision, correlation_id, _, creado_ts = self._clave(correlation_id, paso)
@@ -141,8 +141,8 @@ CREATE TABLE IF NOT EXISTS decisiones (
     modelo TEXT NOT NULL,
     herramienta TEXT,
     argumentos JSONB NOT NULL DEFAULT '{}'::jsonb,
-    tokens INTEGER NOT NULL DEFAULT 0,
-    costo_usd NUMERIC(12,6) NOT NULL DEFAULT 0,
+    tokens INTEGER,
+    costo_usd NUMERIC(12,6),
     duracion_ms INTEGER NOT NULL,
     creado_ts TIMESTAMPTZ NOT NULL
 )
@@ -153,6 +153,10 @@ DDL_INDICES = (
     CREATE INDEX IF NOT EXISTS decisiones_correlation_creado_idx
     ON decisiones (correlation_id, creado_ts)
     """,
+)
+DDL_MIGRACIONES = (
+    "ALTER TABLE decisiones ALTER COLUMN tokens DROP NOT NULL",
+    "ALTER TABLE decisiones ALTER COLUMN costo_usd DROP NOT NULL",
 )
 
 SQL_GUARDAR = """
@@ -176,6 +180,70 @@ REINTENTOS_CONEXION_REGISTRO = 1
 TIMEOUT_CONEXION_S = 2
 TIMEOUT_CONEXION_REGISTRO_S = 1
 ESPERA_CONEXION_BASE_S = POSTGRES_REINTENTO_S
+
+
+def _clave_sensible(clave: Any) -> bool:
+    normal = str(clave).strip().lower()
+    return normal in {
+        "api_key",
+        "authorization",
+        "clave",
+        "credential",
+        "credentials",
+        "key",
+        "llm_api_key",
+        "nube_api_key",
+        "password",
+        "passwd",
+        "secret",
+        "token",
+        "vision_api_key",
+    } or normal.endswith("_api_key")
+
+
+def _argumentos_seguros(valor: Any) -> Any:
+    if isinstance(valor, Mapping):
+        return {
+            str(clave): _argumentos_seguros(item)
+            for clave, item in valor.items()
+            if not _clave_sensible(clave)
+        }
+    if isinstance(valor, (list, tuple, set)):
+        return [_argumentos_seguros(item) for item in valor]
+    if isinstance(valor, (str, int, float, bool, type(None))):
+        return valor
+    return str(valor)
+
+
+def _payload_log(argumentos: Mapping[str, Any] | None) -> str:
+    try:
+        return json.dumps(
+            _argumentos_seguros(dict(argumentos or {})),
+            ensure_ascii=False,
+            default=str,
+        )
+    except Exception:
+        return "<payload no serializable>"
+
+
+def _log_error_decision(
+    *,
+    paso: str,
+    correlation_id: str,
+    argumentos: Mapping[str, Any] | None,
+    exc: Exception,
+) -> None:
+    try:
+        log.exception(
+            "no se pudo persistir decisión en Postgres paso=%s correlation_id=%s payload=%s error=%s",
+            paso,
+            correlation_id,
+            _payload_log(argumentos),
+            type(exc).__name__,
+            exc_info=False,
+        )
+    except Exception:
+        pass
 
 
 class ErrorPersistenciaDecision(Exception):
@@ -283,6 +351,14 @@ class RepositorioDecisionesPostgres(_BaseDecisiones):
             reintentos_conexion=reintentos_conexion,
             timeout_s=timeout_s,
         )
+        for ddl in DDL_MIGRACIONES:
+            self._ejecutar(
+                "actualizar nullabilidad de decisiones",
+                ddl,
+                recrear=False,
+                reintentos_conexion=reintentos_conexion,
+                timeout_s=timeout_s,
+            )
         for ddl in DDL_INDICES:
             self._ejecutar(
                 "crear índice de decisiones",
@@ -301,8 +377,8 @@ class RepositorioDecisionesPostgres(_BaseDecisiones):
         modelo: str = MODELO_REGLAS,
         herramienta: str | None = None,
         argumentos: Mapping[str, Any] | None = None,
-        tokens: int = 0,
-        costo_usd: float = 0.0,
+        tokens: int | None = 0,
+        costo_usd: float | None = 0.0,
         duracion_ms: int = 0,
     ) -> None:
         id_decision, correlation_id, _, creado_ts = self._clave(correlation_id, paso)
@@ -326,8 +402,13 @@ class RepositorioDecisionesPostgres(_BaseDecisiones):
                 reintentos_conexion=REINTENTOS_CONEXION_REGISTRO,
                 timeout_s=TIMEOUT_CONEXION_REGISTRO_S,
             )
-        except Exception:
-            log.exception("no se pudo guardar la decisión %s", paso)
+        except Exception as exc:
+            _log_error_decision(
+                paso=paso,
+                correlation_id=correlation_id,
+                argumentos=argumentos,
+                exc=exc,
+            )
 
     def listar(self, correlation_id: str) -> list[DecisionRegistrada]:
         filas = self._ejecutar(
@@ -395,8 +476,8 @@ def registrar_directo(
     modelo: str = MODELO_REGLAS,
     herramienta: str | None = None,
     argumentos: Mapping[str, Any] | None = None,
-    tokens: int = 0,
-    costo_usd: float = 0.0,
+    tokens: int | None = 0,
+    costo_usd: float | None = 0.0,
     duracion_ms: int = 0,
 ) -> None:
     if registro is None:
@@ -413,8 +494,13 @@ def registrar_directo(
             costo_usd=costo_usd,
             duracion_ms=duracion_ms,
         )
-    except Exception:
-        log.exception("no se pudo registrar la decisión %s", paso)
+    except Exception as exc:
+        _log_error_decision(
+            paso=paso,
+            correlation_id=correlation_id,
+            argumentos=argumentos,
+            exc=exc,
+        )
 
 
 def medir_y_registrar(

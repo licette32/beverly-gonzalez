@@ -29,6 +29,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from . import alcance
 from .config import (
+    AGENTE_GRAFO,
     LANGCHAIN_HABILITADO,
     LLM_API_KEY,
     LLM_BASE_URL,
@@ -77,6 +78,7 @@ PASO_ANALISIS_LLM = "analisis_llm"
 PASO_ROUTER = "router"
 PASO_ALCANCE = "alcance"
 RESULTADO_OK = "ok"
+PROMPT_VERSION = "analisis_llm_v1"
 
 if TYPE_CHECKING:
     from .sugerencias import Sugerencias
@@ -88,6 +90,22 @@ _LLM_EXECUTOR = ThreadPoolExecutor(
     thread_name_prefix="llm",
 )
 _LLM_EXECUTOR_LOCK = threading.Lock()
+_LLM_CALL_EXECUTOR = ThreadPoolExecutor(
+    max_workers=max(1, int(LLM_MAX_WORKERS)),
+    thread_name_prefix="llm-call",
+)
+
+
+def _chatear_con_timeout(
+    cliente: Any,
+    modelo: str,
+    esquema: dict[str, Any],
+    mensajes: list[dict[str, Any]],
+    timeout_s: float,
+) -> dict[str, Any]:
+    if getattr(cliente, "soporta_timeout_por_llamada", False):
+        return cliente.chatear(modelo, esquema, mensajes, timeout_s=timeout_s)
+    return cliente.chatear(modelo, esquema, mensajes)
 
 
 class CausaJustificada(BaseModel):
@@ -110,9 +128,9 @@ class AnalisisPropuesto:
     justificaciones: Mapping[str, str]
     modelo: str
     version: str
-    tokens_entrada: int
-    tokens_salida: int
-    costo_usd: float
+    tokens_entrada: int | None
+    tokens_salida: int | None
+    costo_usd: float | None
     duracion_ms: int
     nivel: int = 1
     usado: bool = True
@@ -125,6 +143,8 @@ class ClienteLLM(Protocol):
 
 
 class ClienteOllama:
+    soporta_timeout_por_llamada = True
+
     def __init__(
         self,
         base_url: str = LLM_BASE_URL,
@@ -136,7 +156,11 @@ class ClienteOllama:
         self._timeout_s = timeout_s
 
     def chatear(
-        self, modelo: str, esquema: dict[str, Any], mensajes: list[dict[str, Any]]
+        self,
+        modelo: str,
+        esquema: dict[str, Any],
+        mensajes: list[dict[str, Any]],
+        timeout_s: float | None = None,
     ) -> dict[str, Any]:
         cuerpo = {
             "model": modelo,
@@ -153,7 +177,8 @@ class ClienteOllama:
             headers=cabeceras,
             method="POST",
         )
-        with urllib.request.urlopen(peticion, timeout=self._timeout_s) as respuesta:
+        effective_timeout = self._timeout_s if timeout_s is None else max(0.001, float(timeout_s))
+        with urllib.request.urlopen(peticion, timeout=effective_timeout) as respuesta:
             datos = json.load(respuesta)
         if not isinstance(datos, dict):
             raise ValueError("respuesta de Ollama no es un objeto")
@@ -351,12 +376,14 @@ class AnalizadorLLM:
         # Timeout estricto nivel 1 + sugerencias tardías.
         nivel1_timeout_s: float = LLM_NIVEL1_TIMEOUT_S,
         sugerencias: "Sugerencias | None" = None,
+        agrafo: bool | None = None,
     ) -> None:
         self._habilitado = habilitado
+        self._agrafo = AGENTE_GRAFO if agrafo is None else agrafo
         self._base_url = base_url
         self._local = host_es_local(base_url)
         self._modelo = modelo
-        if LANGCHAIN_HABILITADO:
+        if habilitado and LANGCHAIN_HABILITADO:
             from .llm_langchain import ClienteLangChain
 
             self._cliente = cliente or ClienteLangChain(
@@ -377,7 +404,7 @@ class AnalizadorLLM:
         self._nube_modelo = nube_modelo
         self._nube_timeout_s = nube_timeout_s
         self._nube_local = host_es_local(nube_base_url)
-        if LANGCHAIN_HABILITADO:
+        if habilitado and LANGCHAIN_HABILITADO:
             from .llm_langchain import ClienteLangChain
 
             self._cliente_nube = cliente_nube or (
@@ -410,6 +437,7 @@ class AnalizadorLLM:
         # Caché por huella + corte de circuito + contadores por hora.
         self._cache_lock = threading.RLock()
         self._cache: dict[str, AnalisisPropuesto] = {}
+        self._grafo_compilado: Any | None = None
         self._fallos_consecutivos = 0
         self._circuito_abierto_hasta = 0.0
         self._hora_llamadas: list[float] = []
@@ -457,10 +485,11 @@ class AnalizadorLLM:
             return False
         return True
 
-    def _hora_registrar(self, tokens: int) -> None:
+    def _hora_registrar(self, tokens: int | None) -> None:
         ahora = time.monotonic()
         self._hora_llamadas.append(ahora)
-        self._hora_tokens.append((ahora, max(0, tokens)))
+        if tokens is not None:
+            self._hora_tokens.append((ahora, max(0, tokens)))
 
     @staticmethod
     def _equipo_de(evento: Any) -> str:
@@ -512,6 +541,48 @@ class AnalizadorLLM:
         notificar_tablet: Callable[[str], None] | None = None,
         hay_fotos: bool = False,
     ) -> AnalisisPropuesto | None:
+        kwargs = {
+            "evento": evento,
+            "evidencia": evidencia,
+            "historial": historial,
+            "causas": causas,
+            "registro": registro,
+            "control": control,
+            "notificar_tablet": notificar_tablet,
+            "hay_fotos": hay_fotos,
+        }
+        if not self._habilitado or not self._agrafo:
+            return self._analizar_sin_grafo(**kwargs)
+        try:
+            from .llm_grafo import analizar_grafo
+
+            return analizar_grafo(self, **kwargs)
+        except ImportError:
+            registro_real = registro if registro is not None else self._registro
+            correlation_id = str(getattr(evento, "id", "") or (
+                evento.get("id") if isinstance(evento, Mapping) else ""
+            ))
+            registrar_directo(
+                registro_real,
+                correlation_id=correlation_id,
+                paso=PASO_ROUTER,
+                modelo="reglas",
+                argumentos={"resultado": "fallback", "motivo": "ImportError", "grafo": False},
+            )
+            return self._analizar_sin_grafo(**kwargs)
+
+    def _analizar_sin_grafo(
+        self,
+        *,
+        evento: Any,
+        evidencia: Any,
+        historial: Sequence[Any],
+        causas: Sequence[Any],
+        registro: RegistroDecisiones | None = None,
+        control: ControlProceso | None = None,
+        notificar_tablet: Callable[[str], None] | None = None,
+        hay_fotos: bool = False,
+    ) -> AnalisisPropuesto | None:
         registro = registro if registro is not None else self._registro
         correlation_id = str(getattr(evento, "id", "") or (
             evento.get("id") if isinstance(evento, Mapping) else ""
@@ -519,6 +590,14 @@ class AnalizadorLLM:
         antecedentes = list(historial or [])
 
         def registrar(paso: str, resultado: str, argumentos: dict[str, Any], **campos: Any) -> None:
+            if paso == PASO_ANALISIS_LLM:
+                argumentos = {
+                    "modelo_recibio_texto": False,
+                    "prompt_sha256": None,
+                    "nota_id": correlation_id,
+                    "prompt_version": PROMPT_VERSION,
+                    **argumentos,
+                }
             registrar_directo(
                 registro,
                 correlation_id=correlation_id,
@@ -839,6 +918,12 @@ class AnalizadorLLM:
 
         esquema = RespuestaAnalisis.model_json_schema()
         inicio = time.perf_counter()
+        traza = _campos_trazabilidad(
+            correlation_id=correlation_id,
+            huella=huella,
+            mensajes=mensajes,
+            modelo_recibio_texto=True,
+        )
         # Hilo secundario; NO se espera más de `tiempo`. El trabajo tardío sigue
         # en segundo plano y se captura vía callback; nunca modifica una orden.
         futuro: Future[dict[str, Any]] = _LLM_EXECUTOR.submit(
@@ -852,7 +937,7 @@ class AnalizadorLLM:
             self._registrar_fallo()
             futuro.cancel()
             futuro.add_done_callback(
-                lambda f, _corr=correlation_id, _eq=equipo, _modelo=modelo, _huella=huella: self._salvar_tardia(
+                lambda f, _corr=correlation_id, _eq=equipo, _modelo=modelo, _huella=huella, _prompt=traza["prompt_sha256"]: self._salvar_tardia(
                     f,
                     correlation_id=_corr,
                     equipo=_eq,
@@ -860,13 +945,14 @@ class AnalizadorLLM:
                     causas=causas,
                     nivel=nivel,
                     huella=_huella,
+                    prompt_sha256=_prompt,
                     costo_entrada=costo_entrada,
                     costo_salida=costo_salida,
                 )
             )
             registrar(
                 paso, "excedio_tiempo",
-                {"nivel": nivel, "prompt_sha256": huella, "timeout_s": tiempo, "latencia_ms": duracion_ms},
+                {**traza, "nivel": nivel, "timeout_s": tiempo, "latencia_ms": duracion_ms},
                 modelo=modelo, duracion_ms=duracion_ms,
             )
             return None
@@ -875,7 +961,7 @@ class AnalizadorLLM:
             self._registrar_fallo()
             self._nivel1_excedio_tiempo = "timeout" in type(exc).__name__.lower() or "timeout" in str(exc).lower()
             registrar(
-                paso, "error", {"nivel": nivel, "prompt_sha256": huella, "detalle": type(exc).__name__},
+                paso, "error", {**traza, "nivel": nivel, "detalle": type(exc).__name__},
                 modelo=modelo, duracion_ms=duracion_ms,
             )
             return None
@@ -888,24 +974,153 @@ class AnalizadorLLM:
             self._registrar_fallo()
             registrar(
                 paso, "invalido",
-                {"nivel": nivel, "prompt_sha256": huella, "motivo": "ValidationError"},
+                {**traza, "nivel": nivel, "motivo": "ValidationError"},
                 modelo=modelo, duracion_ms=duracion_ms,
                 tokens=_tokens_crudos(crudo), costo_usd=_costo_crudos(crudo, costo_entrada, costo_salida),
             )
             return None
 
-        tokens = analisis.tokens_entrada + analisis.tokens_salida
-        self._hora_registrar(tokens)
+        tokens_entrada = analisis.tokens_entrada
+        tokens_salida = analisis.tokens_salida
+        tokens = _tokens_de(analisis)
+        if tokens_entrada is not None and tokens_salida is not None:
+            self._hora_registrar(tokens)
         self._registrar_exito()
         registrar(
             paso, "ok",
             {
-                "nivel": nivel, "prompt_sha256": huella, "version": analisis.version,
-                "tokens_entrada": analisis.tokens_entrada, "tokens_salida": analisis.tokens_salida,
+                **traza, "nivel": nivel, "version": analisis.version, "prompt_version": PROMPT_VERSION,
+                "tokens_entrada": tokens_entrada, "tokens_salida": tokens_salida,
                 "latencia_ms": analisis.duracion_ms, "costo_usd": analisis.costo_usd,
                 "prioridad": list(analisis.prioridad), "justificaciones": dict(analisis.justificaciones),
             },
-            modelo=modelo, tokens=tokens, costo_usd=analisis.costo_usd, duracion_ms=analisis.duracion_ms,
+            modelo=modelo, tokens=tokens if tokens_entrada is not None and tokens_salida is not None else None, costo_usd=analisis.costo_usd, duracion_ms=analisis.duracion_ms,
+        )
+        return analisis
+
+    def _llamar_modelo_sync(
+        self,
+        *,
+        cliente: ClienteLLM | None,
+        modelo: str,
+        mensajes: list[dict[str, Any]],
+        causas: Sequence[Any],
+        nivel: int,
+        correlation_id: str,
+        huella: str,
+        registro: RegistroDecisiones | None,
+        timeout_s: float,
+        costo_entrada: float,
+        costo_salida: float,
+        inicio_plazo: ControlProceso,
+        control: ControlProceso | None,
+        equipo: str = "",
+        modelo_llamadas: list[str] | None = None,
+    ) -> AnalisisPropuesto | None:
+        paso = PASO_ANALISIS_LLM
+
+        def registrar(resultado: str, argumentos: dict[str, Any], **campos: Any) -> None:
+            registrar_directo(
+                registro,
+                correlation_id=correlation_id,
+                paso=paso,
+                argumentos={
+                    "resultado": resultado,
+                    "modelo_recibio_texto": False,
+                    "prompt_sha256": None,
+                    "nota_id": correlation_id,
+                    "prompt_version": PROMPT_VERSION,
+                    **argumentos,
+                },
+                **campos,
+            )
+
+        if cliente is None:
+            registrar("sin_cliente", {"nivel": nivel}, modelo="reglas")
+            return None
+        if inicio_plazo.verificar(f"llamada_nivel{nivel}") or (
+            control is not None and control.verificar(f"llamada_nivel{nivel}")
+        ):
+            registrar("plazo_vencido", {"nivel": nivel}, modelo="reglas")
+            return None
+
+        traza = _campos_trazabilidad(
+            correlation_id=correlation_id,
+            huella=huella,
+            mensajes=mensajes,
+            modelo_recibio_texto=True,
+        )
+        traza["modelo_recibio_texto"] = True
+        if modelo_llamadas is not None:
+            modelo_llamadas.append(traza["prompt_sha256"] or "")
+        inicio = time.perf_counter()
+        esquema = RespuestaAnalisis.model_json_schema()
+        tiempo = max(0.001, float(timeout_s))
+        restante_total = max(0.001, inicio_plazo.limite_s - inicio_plazo.transcurrido_s())
+        tiempo = min(tiempo, restante_total)
+        futuro_modelo: Future[dict[str, Any]] = _LLM_CALL_EXECUTOR.submit(
+            _chatear_con_timeout, cliente, modelo, esquema, mensajes, tiempo
+        )
+        try:
+            crudo = futuro_modelo.result(timeout=tiempo)
+        except FuturesTimeoutError:
+            duracion_ms = max(0, int((time.perf_counter() - inicio) * 1000))
+            self._registrar_fallo()
+            self._nivel1_excedio_tiempo = True
+            futuro_modelo.cancel()
+            registrar(
+                "excedio_tiempo", {**traza, "nivel": nivel, "timeout_s": tiempo},
+                modelo=modelo, duracion_ms=duracion_ms,
+            )
+            return None
+        except Exception as exc:
+            duracion_ms = max(0, int((time.perf_counter() - inicio) * 1000))
+            self._registrar_fallo()
+            resultado = (
+                "excedio_tiempo"
+                if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower()
+                else "error"
+            )
+            if resultado == "excedio_tiempo":
+                registrar(
+                    resultado, {**traza, "nivel": nivel, "timeout_s": tiempo},
+                    modelo=modelo, duracion_ms=duracion_ms,
+                )
+            else:
+                registrar(
+                    resultado, {**traza, "nivel": nivel, "detalle": type(exc).__name__},
+                    modelo=modelo, duracion_ms=duracion_ms,
+                )
+            return None
+
+        duracion_ms = max(0, int((time.perf_counter() - inicio) * 1000))
+        analisis = _analisis_de_crudo(
+            crudo, modelo, causas, nivel, duracion_ms, costo_entrada, costo_salida
+        )
+        if analisis is None:
+            self._registrar_fallo()
+            registrar(
+                "invalido", {**traza, "nivel": nivel, "motivo": "ValidationError"},
+                modelo=modelo, duracion_ms=duracion_ms,
+                tokens=_tokens_crudos(crudo), costo_usd=_costo_crudos(crudo, costo_entrada, costo_salida),
+            )
+            return None
+
+        tokens_entrada = analisis.tokens_entrada
+        tokens_salida = analisis.tokens_salida
+        tokens = _tokens_de(analisis)
+        if tokens_entrada is not None and tokens_salida is not None:
+            self._hora_registrar(tokens)
+        self._registrar_exito()
+        registrar(
+            "ok",
+            {
+                **traza, "nivel": nivel, "version": analisis.version, "prompt_version": PROMPT_VERSION,
+                "tokens_entrada": tokens_entrada, "tokens_salida": tokens_salida,
+                "latencia_ms": analisis.duracion_ms, "costo_usd": analisis.costo_usd,
+                "prioridad": list(analisis.prioridad), "justificaciones": dict(analisis.justificaciones),
+            },
+            modelo=modelo, tokens=tokens if tokens_entrada is not None and tokens_salida is not None else None, costo_usd=analisis.costo_usd, duracion_ms=analisis.duracion_ms,
         )
         return analisis
 
@@ -919,6 +1134,7 @@ class AnalizadorLLM:
         causas: Sequence[Any],
         nivel: int,
         huella: str,
+        prompt_sha256: str | None,
         costo_entrada: float,
         costo_salida: float,
     ) -> None:
@@ -941,12 +1157,14 @@ class AnalizadorLLM:
             paso=PASO_ANALISIS_LLM,
             modelo=modelo,
             argumentos={
-                "resultado": "tardia_sugerencia", "nivel": nivel, "prompt_sha256": huella,
+                "resultado": "tardia_sugerencia", "nivel": nivel, "prompt_sha256": prompt_sha256,
+                "nota_id": correlation_id, "modelo_recibio_texto": True,
+                "version": analisis.version, "prompt_version": PROMPT_VERSION,
                 "tokens_entrada": analisis.tokens_entrada, "tokens_salida": analisis.tokens_salida,
                 "costo_usd": analisis.costo_usd, "latencia_ms": analisis.duracion_ms,
                 "usado": False, "cayo_al_determinista": True,
             },
-            tokens=analisis.tokens_entrada + analisis.tokens_salida,
+            tokens=_tokens_de(analisis),
             costo_usd=analisis.costo_usd,
         )
         if self._sugerencias is not None:
@@ -962,19 +1180,115 @@ class AnalizadorLLM:
 
 
 def _tokens_de(resultado: AnalisisPropuesto | None) -> int:
-    if resultado is None:
+    if resultado is None or resultado.tokens_entrada is None or resultado.tokens_salida is None:
         return 0
     return resultado.tokens_entrada + resultado.tokens_salida
 
 
-def _tokens_crudos(crudo: Mapping[str, Any]) -> int:
-    return max(0, int(crudo.get("prompt_eval_count") or 0)) + max(0, int(crudo.get("eval_count") or 0))
+def _entero_no_negativo(valor: Any) -> int | None:
+    if valor is None or isinstance(valor, bool):
+        return None
+    try:
+        numero = int(valor)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return numero if numero >= 0 else None
 
 
-def _costo_crudos(crudo: Mapping[str, Any], costo_entrada: float, costo_salida: float) -> float:
-    e = max(0, int(crudo.get("prompt_eval_count") or 0))
-    s = max(0, int(crudo.get("eval_count") or 0))
+def _numero_no_negativo(valor: Any) -> float | None:
+    if valor is None or isinstance(valor, bool):
+        return None
+    try:
+        numero = float(valor)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    return numero if numero >= 0 else None
+
+
+def _valor_metadata(crudo: Mapping[str, Any], claves: Sequence[str]) -> Any:
+    fuentes = [crudo]
+    for fuente in (crudo.get("usage_metadata"), crudo.get("response_metadata"), crudo.get("metadata")):
+        if isinstance(fuente, Mapping):
+            fuentes.append(fuente)
+    response = crudo.get("response_metadata")
+    if isinstance(response, Mapping):
+        for clave in ("usage", "usage_metadata", "token_usage"):
+            anidado = response.get(clave)
+            if isinstance(anidado, Mapping):
+                fuentes.append(anidado)
+    usage = crudo.get("usage_metadata")
+    if isinstance(usage, Mapping):
+        for clave in ("input_token_details", "output_token_details"):
+            anidado = usage.get(clave)
+            if isinstance(anidado, Mapping):
+                fuentes.append(anidado)
+    for fuente in fuentes:
+        for clave in claves:
+            if clave in fuente:
+                return fuente[clave]
+    return None
+
+
+def _tokens_entrada_crudos(crudo: Mapping[str, Any]) -> int | None:
+    return _entero_no_negativo(_valor_metadata(crudo, (
+        "prompt_eval_count", "prompt_tokens", "input_tokens", "prompt_token_count",
+    )))
+
+
+def _tokens_salida_crudos(crudo: Mapping[str, Any]) -> int | None:
+    return _entero_no_negativo(_valor_metadata(crudo, (
+        "eval_count", "completion_tokens", "output_tokens", "completion_token_count",
+        "generated_tokens", "output_token_count",
+    )))
+
+
+def _tokens_crudos(crudo: Mapping[str, Any]) -> int | None:
+    total = _entero_no_negativo(_valor_metadata(crudo, ("total_tokens", "total_token_count")))
+    if total is not None:
+        return total
+    entrada = _tokens_entrada_crudos(crudo)
+    salida = _tokens_salida_crudos(crudo)
+    if entrada is None or salida is None:
+        return None
+    return entrada + salida
+
+
+def _costo_crudos(crudo: Mapping[str, Any], costo_entrada: float, costo_salida: float) -> float | None:
+    informado = _numero_no_negativo(_valor_metadata(crudo, (
+        "costo_usd", "cost_usd", "total_cost_usd", "estimated_cost_usd", "cost", "total_cost",
+    )))
+    if informado is not None:
+        return informado
+    e = _tokens_entrada_crudos(crudo)
+    s = _tokens_salida_crudos(crudo)
+    if e is None or s is None:
+        return None
     return e / 1_000_000 * costo_entrada + s / 1_000_000 * costo_salida
+
+
+def _prompt_sha256(mensajes: Sequence[Mapping[str, Any]]) -> str:
+    serializable = [
+        {"role": str(mensaje.get("role") or ""), "content": str(mensaje.get("content") or "")}
+        for mensaje in mensajes
+    ]
+    contenido = json.dumps(serializable, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(contenido.encode("utf-8")).hexdigest()
+
+
+def _campos_trazabilidad(
+    *,
+    correlation_id: str,
+    huella: str,
+    mensajes: Sequence[Mapping[str, Any]],
+    modelo_recibio_texto: bool,
+) -> dict[str, Any]:
+    return {
+        "prompt_sha256": _prompt_sha256(mensajes) if modelo_recibio_texto else None,
+        "huella": huella,
+        "nota_id": correlation_id,
+        "modelo_recibio_texto": modelo_recibio_texto,
+        "prompt_version": PROMPT_VERSION,
+    }
 
 
 def _analisis_de_crudo(
@@ -1001,18 +1315,16 @@ def _analisis_de_crudo(
             return None
     except (ValidationError, ValueError, TypeError):
         return None
-    tokens_entrada = max(0, int(crudo.get("prompt_eval_count") or 0))
-    tokens_salida = max(0, int(crudo.get("eval_count") or 0))
-    costo = (
-        tokens_entrada / 1_000_000 * costo_entrada
-        + tokens_salida / 1_000_000 * costo_salida
-    )
+    tokens_entrada = _tokens_entrada_crudos(crudo)
+    tokens_salida = _tokens_salida_crudos(crudo)
+    costo = _costo_crudos(crudo, costo_entrada, costo_salida)
     justificaciones = _justificaciones_recortadas(respuesta.justificaciones)
+    version = _valor_metadata(crudo, ("model", "model_name", "version"))
     return AnalisisPropuesto(
         prioridad=tuple(respuesta.prioridad),
         justificaciones=justificaciones,
         modelo=modelo,
-        version=str(crudo.get("model") or modelo),
+        version=str(version or modelo),
         tokens_entrada=tokens_entrada,
         tokens_salida=tokens_salida,
         costo_usd=costo,

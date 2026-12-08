@@ -13,7 +13,7 @@ COMPOSE = RAIZ / "docker-compose.yml"
 ENV_EXAMPLE = RAIZ / ".env.example"
 
 SCOPE_PREFIXES = ("LLM_", "VISION_")
-SCOPE_EXTRA = frozenset({"LANGCHAIN_HABILITADO"})
+SCOPE_EXTRA = frozenset({"LANGCHAIN_HABILITADO", "AGENTE_GRAFO"})
 
 SECRET_PATTERNS = {
     "private_key": re.compile(r"BEGIN (?:RSA |EC |OPENSSH |DSA )?PRIVATE KEY"),
@@ -128,10 +128,15 @@ def test_defaults_modelo_llm_unicos_en_config_compose_env_example():
     assert _compose_default(_compose_value("LLM_MODELO"), "LLM_MODELO") == modelo
 
 
-def test_langchain_apagado_por_defecto_sin_habilitar_llm():
-    assert _env_example()["LANGCHAIN_HABILITADO"] == "false"
-    assert _compose_default(_compose_value("LANGCHAIN_HABILITADO"), "LANGCHAIN_HABILITADO") == "false"
-    assert _config_getenv_default("LANGCHAIN_HABILITADO") == "false"
+def test_langchain_y_grafo_activos_por_defecto_sin_habilitar_llm():
+    assert _env_example()["LANGCHAIN_HABILITADO"] == "true"
+    assert _compose_default(_compose_value("LANGCHAIN_HABILITADO"), "LANGCHAIN_HABILITADO") == "true"
+    assert _config_getenv_default("LANGCHAIN_HABILITADO") == "true"
+    assert _env_example()["AGENTE_GRAFO"] == "true"
+    assert _compose_default(_compose_value("AGENTE_GRAFO"), "AGENTE_GRAFO") == "true"
+    assert _config_getenv_default("AGENTE_GRAFO") == "true"
+    assert _env_example()["LLM_HABILITADO"] == "false"
+    assert _compose_default(_compose_value("LLM_HABILITADO"), "LLM_HABILITADO") == "false"
 
 
 def test_variables_llm_y_vision_no_tienen_dos_defaults_distintos_en_env_compose():

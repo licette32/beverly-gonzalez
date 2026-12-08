@@ -131,7 +131,32 @@ docker compose -p alumno-novit up -d --build
 docker compose -f docker-compose.llm.yml --profile llm up -d ollama
 ```
 
-Las variables de entorno están documentadas en `.env.example`. La sección LLM incluye Nivel 1, Nivel 2 (`LLM_NUBE_*`), timeouts (`LLM_NIVEL1_TIMEOUT_S`, `LLM_NIVEL2_TIMEOUT_S`, `LLM_NUBE_TIMEOUT_S`, `LLM_PLAZO_TOTAL_S`, `LLM_TIMEOUT_S`), límites (`LLM_MAX_*`), circuito (`LLM_CIRCUITO_*`), costos, `LANGCHAIN_HABILITADO`, y todas las `VISION_*`; hay placeholders vacíos para claves (`LLM_API_KEY`, `LLM_NUBE_API_KEY`, `VISION_API_KEY`) y no se incluyen valores reales. Con `LLM_HABILITADO=false` todo el flujo corre en nivel 0. Con `LLM_HABILITADO=false`, `LANGCHAIN_HABILITADO` no habilita LLM por sí solo.
+Las variables de entorno están documentadas en `.env.example`. La sección LLM incluye Nivel 1, Nivel 2 (`LLM_NUBE_*`), timeouts (`LLM_NIVEL1_TIMEOUT_S`, `LLM_NIVEL2_TIMEOUT_S`, `LLM_NUBE_TIMEOUT_S`, `LLM_PLAZO_TOTAL_S`, `LLM_TIMEOUT_S`), límites (`LLM_MAX_*`), circuito (`LLM_CIRCUITO_*`), costos, `LANGCHAIN_HABILITADO`, `AGENTE_GRAFO`, y todas las `VISION_*`; hay placeholders vacíos para claves (`LLM_API_KEY`, `LLM_NUBE_API_KEY`, `VISION_API_KEY`) y no se incluyen valores reales. Con `LLM_HABILITADO=false` todo el flujo corre en nivel 0. Con `LLM_HABILITADO=false`, `LANGCHAIN_HABILITADO=true` + `AGENTE_GRAFO=true` no habilita LLM, no importa LangChain/LangGraph ni construye el grafo. Con `LLM_HABILITADO=true`, `LANGCHAIN_HABILITADO=true` + `AGENTE_GRAFO=true` usa LangChain + LangGraph mínimo sobre `AnalizadorLLM.analizar`, sin tools; `AGENTE_GRAFO=false` conserva `AnalizadorLLM`. El grafo compilado se cachea por instancia. Si `POSTGRES_DSN` está configurado, LangGraph usa `PostgresSaver` (`langgraph-checkpoint-postgres`) como checkpointer; `POSTGRES_DSN` apunta al Postgres del proyecto y `PostgresSaver.setup()` crea las tablas `checkpoint*`. `analizar_grafo` pasa `configurable.thread_id` (`correlation_id`, o un id nuevo si está vacío); el plazo total incluye construcción del grafo y ejecución, con per-call timeouts acotados al restante. Si no hay `POSTGRES_DSN`, o el checkpointer no puede iniciarse, se registra el error y el flujo determinista sigue sin checkpoint.
+
+El checkpoint de LangGraph es el que cumple el Anexo 2 para estado del grafo y suspensiones (`interrupt`), con recuperación por `thread_id`; **no** es historial de negocio. `repositorio_ordenes` sigue siendo el historial de negocio: órdenes, aprobación, estado, evento_ids, ejecutor, repuestos, reservas, cierres, habilitaciones, auditoría y reanudación de órdenes pendientes; no se reemplaza por el checkpointer y el LLM no decide seguridad, aprobación, estado ni cierre.
+
+### Hardware limitado (8 GB RAM)
+
+Contrato: **4 CPU + 8 GiB total**, no por contenedor. En 8 GB sin GPU, la opción mínima es `LLM_HABILITADO=false`, no iniciar Ollama, `VISION_HABILITADO=false`, `INDEXAR_PG_AL_ARRANCAR=0`. Con LLM nivel 1, `LLM_MAX_WORKERS=1`; `AGENTE_GRAFO=false` + `LANGCHAIN_HABILITADO=false` reducen orquestación pero no memoria del modelo; checkpoint sólo si Anexo 2 lo exige.
+
+```powershell
+$env:LLM_HABILITADO = 'true'
+$env:LLM_MAX_WORKERS = '1'
+$env:VISION_HABILITADO = 'false'
+$env:INDEXAR_PG_AL_ARRANCAR = '0'
+$env:OLLAMA_CPUS = '2'
+$env:OLLAMA_MEMORY = '4g'
+$env:OLLAMA_NUM_PARALLEL = '1'
+$env:OLLAMA_MAX_LOADED_MODELS = '1'
+$env:OLLAMA_KEEP_ALIVE = '5m'
+$env:LLM_MODELO = 'qwen2.5:0.5b'
+```
+
+Recomendación para hardware limitado: `qwen2.5:0.5b`, **sólo si ya está en `ollama list`**. No se descarga ningún modelo. Si no está, usar uno ya presente (`qwen3.5:2b`) o `LLM_HABILITADO=false`. Con `qwen2.5:0.5b` no se puede afirmar acierto ni latencia; seleccionarlo sin instalarlo localmente haría fallar la llamada.
+
+Cambios `ChatOllama`: `num_ctx=2048`, `num_predict=150`, `reasoning=false`. `num_ctx` más chico puede recortar contexto; `num_predict` más chico puede dejar JSON incompleto. `reasoning=false`, `num_ctx`, `num_predict`, `OLLAMA_KEEP_ALIVE=5m`, `OLLAMA_MEMORY=4g`, `OLLAMA_CPUS=2`, `OLLAMA_NUM_PARALLEL=1`, `OLLAMA_MAX_LOADED_MODELS=1`, `LLM_MAX_WORKERS=1`. Efectos **SUPUESTO/no medido**; verificar `tormenta-perfecta`, `ataque`, latencia, `prompt_eval_count`, `eval_count`, aciertos y `docker stats`. `OLLAMA_KEEP_ALIVE=5m` reduce inactivo vs. mantener modelo cargado.
+
+**Límites `docker-compose.yml` + `docker-compose.llm.yml`:** `agente` `cpus=2`, `memory=2g`; `postgres` `cpus=0.5`, `memory=1g`. `agente`+Postgres `2.5 CPU` + `3 GiB`. Con Ollama `2` + `4g`, `agente`+Postgres+Ollama `4.5 CPU` + `7 GiB`; **no se afirma** cumplir `4` + `8` total con `planta-*`. Verificar `docker stats`, otros servicios y re-budgetar `agente`/`postgres`/Ollama; no subir límites por contenedor. Sin Ollama (`LLM_HABILITADO=false`, no iniciarlo), `agente`+Postgres queda en `2.5` + `3`; esto no apaga `faster-whisper`, `VISION`, `PHOTO`, `RAG`, checkpoint ni resto salvo lo indicado.
 
 ### Cómo probarlo
 

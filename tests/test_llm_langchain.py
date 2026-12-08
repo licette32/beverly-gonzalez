@@ -125,6 +125,7 @@ def test_flag_false_conserva_cliente_ollama() -> None:
 def test_flag_true_selecciona_cliente_langchain() -> None:
     with patch("sistema.llm.LANGCHAIN_HABILITADO", True):
         analizador = AnalizadorLLM(
+            habilitado=True,
             base_url="http://localhost:11434",
             nube_base_url="http://nube.invalid",
         )
@@ -157,9 +158,10 @@ def test_chat_ollama_structured_output_json_schema() -> None:
         "model": "qwen3.5:2b",
         "base_url": "http://localhost:11434",
         "temperature": 0,
+        "client_kwargs": {"timeout": 5.0},
     }
     assert instancias[0].schema is RespuestaAnalisis
-    assert instancias[0].kwargs_salida == {"method": "json_schema"}
+    assert instancias[0].kwargs_salida == {"method": "json_schema", "include_raw": True}
 
 
 def test_chat_nvidia_structured_output() -> None:
@@ -192,4 +194,4 @@ def test_chat_nvidia_structured_output() -> None:
         "base_url": "http://nube.invalid",
     }
     assert instancias[0].schema is RespuestaAnalisis
-    assert instancias[0].kwargs_salida == {}
+    assert instancias[0].kwargs_salida == {"include_raw": True}

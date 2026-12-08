@@ -38,7 +38,13 @@ LLM_HABILITADO = os.getenv("LLM_HABILITADO", "false").strip().lower() in {
     "yes",
     "on",
 }
-LANGCHAIN_HABILITADO = os.getenv("LANGCHAIN_HABILITADO", "false").strip().lower() in {
+LANGCHAIN_HABILITADO = os.getenv("LANGCHAIN_HABILITADO", "true").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+AGENTE_GRAFO = os.getenv("AGENTE_GRAFO", "true").strip().lower() in {
     "1",
     "true",
     "yes",
@@ -76,7 +82,7 @@ LLM_PLAZO_TOTAL_S = float(os.getenv("LLM_PLAZO_TOTAL_S", "15"))
 LLM_NIVEL1_TIMEOUT_S = float(os.getenv("LLM_NIVEL1_TIMEOUT_S", "5"))
 LLM_NIVEL2_TIMEOUT_S = float(os.getenv("LLM_NIVEL2_TIMEOUT_S", os.getenv("LLM_NUBE_TIMEOUT_S", "8")))
 # Hilos secundarios para llamadas al LLM (nunca bloquean hilo principal/latido).
-LLM_MAX_WORKERS = int(os.getenv("LLM_MAX_WORKERS", "4"))
+LLM_MAX_WORKERS = int(os.getenv("LLM_MAX_WORKERS", "1"))
 LLM_CIRCUITO_FALLOS = int(os.getenv("LLM_CIRCUITO_FALLOS", "3"))
 LLM_CIRCUITO_REINICIO_S = float(os.getenv("LLM_CIRCUITO_REINICIO_S", "30"))
 TRANSCRIPCION_LIMITE_S = float(os.getenv("TRANSCRIPCION_LIMITE_S", "90"))
