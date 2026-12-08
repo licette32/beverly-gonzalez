@@ -4,13 +4,22 @@ import logging
 import sys
 import threading
 import time
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from types import SimpleNamespace
 from typing import Any, TypedDict
 from unittest.mock import patch
 
+import pytest
+
 from sistema.control_flujo import ControlProceso
-from sistema.llm_grafo import _nivel1, _obtener_grafo, analizar_grafo, construir_grafo
-from sistema.repositorio_decisiones import RepositorioDecisionesPostgres
+from sistema.llm_grafo import (
+    _nivel1,
+    _obtener_grafo,
+    analizar_grafo,
+    construir_grafo,
+    precalentar_grafo,
+)
+from sistema.repositorio_decisiones import RegistroDecisionesMemoria, RepositorioDecisionesPostgres
 from test_llm_grafo import CAUSAS, EVENTO, EVIDENCIA, ClienteFalso, analizador, analizar
 
 
@@ -64,6 +73,32 @@ def test_obtener_grafo_compila_una_sola_vez_por_instancia() -> None:
     assert construcciones == 1
 
 
+def test_obtener_grafo_cacheado_no_reconstruye() -> None:
+    a = analizador(ClienteFalso(), agrafo=True)
+    app = SimpleNamespace(invoke=lambda estado, config: {"resultado": None})
+    a._grafo_compilado = app
+    with patch("sistema.llm_grafo.construir_grafo", side_effect=AssertionError("no reconstruir")):
+        assert _obtener_grafo(a) is app
+        assert precalentar_grafo(a) is app
+
+
+def test_precalentar_grafo_compila_una_vez() -> None:
+    a = analizador(ClienteFalso(), agrafo=True)
+    app = SimpleNamespace(invoke=lambda estado, config: {"resultado": None})
+    construcciones = 0
+
+    def construir(analizador_llm: Any) -> Any:
+        nonlocal construcciones
+        construcciones += 1
+        return app
+
+    with patch("sistema.llm_grafo.construir_grafo", side_effect=construir):
+        assert precalentar_grafo(a) is app
+        assert precalentar_grafo(a) is app
+        assert _obtener_grafo(a) is app
+    assert construcciones == 1
+
+
 def test_construir_grafo_acepta_checkpointer_y_compila_con_el() -> None:
     from langgraph.checkpoint.memory import MemorySaver
 
@@ -71,6 +106,45 @@ def test_construir_grafo_acepta_checkpointer_y_compila_con_el() -> None:
     a = analizador(ClienteFalso(), agrafo=True)
     app = construir_grafo(a, checkpointer=checkpointer)
     assert app.checkpointer is checkpointer
+
+
+@pytest.mark.parametrize("corriendo,llamadas_esperadas", [(False, 0), (True, 1)])
+def test_timeout_cola_no_suma_fallo_si_futuro_no_empezo(
+    corriendo: bool, llamadas_esperadas: int,
+) -> None:
+    class FutureFalso:
+        def __init__(self) -> None:
+            self.cancelado = False
+
+        def result(self, timeout: float) -> dict[str, Any]:
+            raise FuturesTimeoutError()
+
+        def running(self) -> bool:
+            return corriendo
+
+        def cancel(self) -> bool:
+            self.cancelado = True
+            return not corriendo
+
+    futuro = FutureFalso()
+    executor = SimpleNamespace(submit=lambda *args, **kwargs: futuro)
+    app = SimpleNamespace(checkpointer=None, invoke=lambda estado, config: {"resultado": None})
+    a = analizador(ClienteFalso(), agrafo=True, registro=RegistroDecisionesMemoria())
+    registro = RegistroDecisionesMemoria()
+    with patch("sistema.llm_grafo._obtener_grafo", return_value=app):
+        with patch("sistema.llm._LLM_EXECUTOR", executor):
+            with patch.object(a, "_registrar_fallo") as fallo:
+                resultado = analizar_grafo(
+                    a,
+                    evento=EVENTO,
+                    evidencia=EVIDENCIA,
+                    historial=[],
+                    causas=CAUSAS,
+                    registro=registro,
+                )
+    assert resultado is None
+    assert fallo.call_count == llamadas_esperadas
+    assert futuro.cancelado is True
 
 
 def test_analizar_grafo_pasa_thread_id_cuando_hay_checkpointer() -> None:
@@ -132,7 +206,8 @@ def test_crear_checkpointer_usa_postgres_saver_con_postgres_dsn_y_setup() -> Non
     assert checkpointer is saver_creado[0]
     assert saver_creado[0].setup_llamado is True
     assert pool_creado[0]["conninfo"] == "postgresql://test"
-    assert pool_creado[0]["max_size"] == max(1, llm_grafo.LLM_MAX_WORKERS)
+    assert pool_creado[0]["max_size"] == 2
+    assert pool_creado[0]["timeout"] == 2
     assert pool_creado[0]["kwargs"]["autocommit"] is True
     assert pool_creado[0]["kwargs"]["prepare_threshold"] == 0
     assert pool_creado[0]["open"] is True

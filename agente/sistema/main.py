@@ -14,6 +14,7 @@ from .anomalias_recientes import AlmacenAnomalias
 from .catalogo import CatalogoPlanta
 from .cierres import ManejadorCierres, WorkerCierres
 from .config import (
+    AGENTE_GRAFO,
     ENLACE_SONDA_INTERVALO_S,
     ENLACE_SONDA_TIMEOUT_S,
     ENLACE_SONDA_URL,
@@ -127,6 +128,20 @@ def _lanzar_aviso_modelo_llm() -> None:
         daemon=True,
     )
     hilo.start()
+
+
+def _precalentar_grafo(analizador_llm: AnalizadorLLM) -> None:
+    if not (LLM_HABILITADO and AGENTE_GRAFO):
+        return
+    try:
+        from .llm_grafo import precalentar_grafo
+
+        precalentar_grafo(analizador_llm)
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "no se pudo precalentar grafo LangGraph; se intentará sin checkpoint/cache: %s",
+            type(exc).__name__,
+        )
 
 
 def _lanzar_indexado() -> None:
@@ -349,6 +364,7 @@ def main() -> None:
     try:
         repositorio.iniciar()
         _lanzar_aviso_modelo_llm()
+        _precalentar_grafo(analizador)
         _lanzar_indexado()
         catalogo.refrescar()
         transcriptor.precargar()

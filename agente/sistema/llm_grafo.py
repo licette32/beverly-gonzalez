@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, TimeoutError as FuturesTimeoutError
 from typing import Any, TypedDict
 
-from .config import GRAFO_CHECKPOINT, LLM_MAX_WORKERS, POSTGRES_DSN
+from .config import GRAFO_CHECKPOINT, POSTGRES_DSN
 from .control_flujo import ControlProceso
 from .llm import (
     MOTIVO_REVISION_HUMANA,
@@ -80,8 +80,9 @@ def _crear_checkpointer() -> Any | None:
                 "prepare_threshold": 0,
                 "row_factory": dict_row,
             },
-            max_size=max(1, int(LLM_MAX_WORKERS)),
+            max_size=2,
             open=True,
+            timeout=2,
         )
         checkpointer = PostgresSaver(conexion)
         checkpointer.setup()
@@ -398,16 +399,24 @@ def construir_grafo(analizador: AnalizadorLLM, checkpointer: Any | None = None) 
     return grafo.compile(checkpointer=checkpointer)
 
 
-def _obtener_grafo(analizador: AnalizadorLLM) -> Any:
+def precalentar_grafo(analizador: AnalizadorLLM) -> Any:
     app = getattr(analizador, "_grafo_compilado", None)
     if app is not None:
         return app
     with analizador._cache_lock:
         app = getattr(analizador, "_grafo_compilado", None)
-        if app is None:
-            app = construir_grafo(analizador)
-            analizador._grafo_compilado = app
+        if app is not None:
+            return app
+        app = construir_grafo(analizador)
+        analizador._grafo_compilado = app
         return app
+
+
+def _obtener_grafo(analizador: AnalizadorLLM) -> Any:
+    app = getattr(analizador, "_grafo_compilado", None)
+    if app is not None:
+        return app
+    return precalentar_grafo(analizador)
 
 
 def analizar_grafo(
@@ -472,8 +481,10 @@ def analizar_grafo(
     try:
         salida = futuro.result(timeout=restante)
     except FuturesTimeoutError:
+        futuro_iniciado = futuro.running()
         futuro.cancel()
-        analizador._registrar_fallo()
+        if futuro_iniciado:
+            analizador._registrar_fallo()
         _registrar(
             analizador, estado, PASO_ANALISIS_LLM, "excedio_tiempo",
             {
