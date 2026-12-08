@@ -338,7 +338,7 @@ class AnalizadorLLM:
         nube_base_url: str = LLM_NUBE_BASE_URL,
         nube_api_key: str = LLM_NUBE_API_KEY,
         nube_modelo: str = LLM_NUBE_MODELO,
-        nube_timeout_s: float = LLM_NUBE_TIMEOUT_S,
+        nube_timeout_s: float = LLM_NIVEL2_TIMEOUT_S,
         # Presupuesto y control.
         max_tokens_por_llamada: int = LLM_MAX_TOKENS_POR_LLAMADA,
         max_llamadas_por_evento: int = LLM_MAX_LLAMADAS_POR_EVENTO,

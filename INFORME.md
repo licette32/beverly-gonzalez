@@ -5,7 +5,7 @@ Trabajo práctico · Academia Novit 2026 · Tono académico y honesto. **Solo se
 
 ## 1. Arquitectura
 
-El agente conserva un **camino crítico determinista** y suma un LLM **opcional**, desacoplado. Tres niveles, decididos por **código determinista, nunca por un modelo** (`agente/sistema/router.py::nivel_de_consulta`, función pura sin I/O; **sin LangChain**):
+El agente conserva un **camino crítico determinista** y suma un LLM **opcional**, desacoplado. Tres niveles, decididos por **código determinista, nunca por un modelo** (`agente/sistema/router.py::nivel_de_consulta`, función pura sin I/O; **LangChain sólo adapta el cliente si `LANGCHAIN_HABILITADO=true`; sin tools**):
 
 - **Nivel 0 (reglas):** causas `causas_probables`, historial, `reglas.evaluar`, `validar_orden_publicable`, `seguridad`, parte, aprobación, cierre. Candidato único o separado, o ambigüedad sin información adicional (p. ej. solo vibración → I-VIB). Latencia ~0, costo 0. **Respuesta por defecto.**
 - **Nivel 1 (local, Ollama `qwen3.5:2b`, `http://ollama:11434`):** solo con **ambigüedad + texto libre sin resolver** + `LLM_HABILITADO=true` + presupuesto. No requiere enlace. **Timeout estricto 5 s** (`LLM_NIVEL1_TIMEOUT_S`). `LLM_HABILITADO=false` ⇒ todo nivel 0. E4-15 reducido cambia el repo default; el modelo debe existir en Ollama (sin descarga automática); no se midió latencia p50/p95, RAM, JSON válido ni top-1 de `qwen3.5:2b`.
@@ -48,7 +48,7 @@ Motivación medida: con LLM encendido, la llamada bloqueante retrasaba `ordenes`
 
 ## 4. Decisiones de diseño
 
-Determinista primero; LLM nunca decide estado/safety/aprobación/cierre; `nivel_de_consulta` pura; `alcance`; Pydantic `Literal`; inyección como dato; **async hilo secundario + timeout + nivel 0 + late→sugerencia para no bloquear el latido**; discrepancia→nivel2→sin nube→revisión humana; `ControlProceso` plazo 15 s; `ColaPendientes` persistida + drenaje idempotente; `decisiones` trazable; `LLM_HABILITADO=false` ⇒ nivel 0 (default seguro `.env.example`, flujo funciona con `true`); sin LangChain.
+Determinista primero; LLM nunca decide estado/safety/aprobación/cierre; `nivel_de_consulta` pura; `alcance`; Pydantic `Literal`; inyección como dato; **async hilo secundario + timeout + nivel 0 + late→sugerencia para no bloquear el latido**; discrepancia→nivel2→sin nube→revisión humana; `ControlProceso` plazo 15 s; `ColaPendientes` persistida + drenaje idempotente; `decisiones` trazable; `LLM_HABILITADO=false` ⇒ nivel 0 (default seguro `.env.example`, flujo funciona con `true`); **LangChain integrado sólo como adaptador de cliente `llm_langchain.ClienteLangChain`, apagado por defecto (`LANGCHAIN_HABILITADO=false`); no LangGraph, no tools, no cambio router/flujo**.
 
 ## 5. Deuda técnica
 

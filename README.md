@@ -131,7 +131,7 @@ docker compose -p alumno-novit up -d --build
 docker compose -f docker-compose.llm.yml --profile llm up -d ollama
 ```
 
-Las variables de entorno están documentadas en `.env.example`. Con `LLM_HABILITADO=false` todo el flujo corre en nivel 0.
+Las variables de entorno están documentadas en `.env.example`. La sección LLM incluye Nivel 1, Nivel 2 (`LLM_NUBE_*`), timeouts (`LLM_NIVEL1_TIMEOUT_S`, `LLM_NIVEL2_TIMEOUT_S`, `LLM_NUBE_TIMEOUT_S`, `LLM_PLAZO_TOTAL_S`, `LLM_TIMEOUT_S`), límites (`LLM_MAX_*`), circuito (`LLM_CIRCUITO_*`), costos, `LANGCHAIN_HABILITADO`, y todas las `VISION_*`; hay placeholders vacíos para claves (`LLM_API_KEY`, `LLM_NUBE_API_KEY`, `VISION_API_KEY`) y no se incluyen valores reales. Con `LLM_HABILITADO=false` todo el flujo corre en nivel 0. Con `LLM_HABILITADO=false`, `LANGCHAIN_HABILITADO` no habilita LLM por sí solo.
 
 ### Cómo probarlo
 

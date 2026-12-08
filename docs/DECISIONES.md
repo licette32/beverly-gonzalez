@@ -64,13 +64,13 @@ Número reservado; no hay decisión registrada.
 
 **Decisión:** pipeline propio con hilos y colas: descarga en un pool, transcripción en un worker, coordinador de partes y latido en un hilo aparte. 
 
-**Actualización Entrega 3:** A partir de la Entrega 3 se incorporó un LLM opcional (Nivel 1 local con Ollama y Nivel 2 en la nube con NVIDIA). Sin embargo, **se mantiene la decisión de no usar LangChain ni LangGraph**. El enrutamiento de los niveles lo hace una función pura (`router.py`) y la llamada al modelo se ejecuta en un `ThreadPoolExecutor` con timeout estricto para no bloquear el latido. Se priorizó el control del código Python puro sobre las abstracciones del framework (ver D21).
+**Actualización Entrega Final:** A partir de la Entrega 3 se incorporó un LLM opcional (Nivel 1 local con Ollama y Nivel 2 en la nube con NVIDIA). **LangChain se agrega sólo como adaptador de cliente** (`llm_langchain.py`); **no se usa LangGraph**. El enrutamiento de los niveles lo hace una función pura (`router.py`); `flujo.py` y reglas deterministas no cambian. La llamada al modelo sigue ejecutándose en un `ThreadPoolExecutor` con timeout estricto para no bloquear el latido. `LANGCHAIN_HABILITADO=false` conserva el cliente previo; `LANGCHAIN_HABILITADO=true` usa `ChatOllama` / `ChatNVIDIA` con `with_structured_output(RespuestaAnalisis)`. Ver D21.
 
-**Alternativas:** LangChain para llamadas al modelo y salidas estructuradas; LangGraph desde el inicio; un framework de agentes completo.
+**Alternativas:** LangChain adaptador vs refactorizar `llm.py` vs mantener Python puro; LangGraph; un framework de agentes completo. Elegida adaptador mínimo.
 
-**Por qué:** con 2 núcleos y Whisper dentro del camino crítico, un LLM local en el camino principal no entra en los 30 s de B2. Las reglas deterministas son auditables y reproducibles. Para el LLM opcional, Python puro da el control exacto de hilos y timeouts que LangChain dificulta.
+**Por qué:** con 2 núcleos y Whisper dentro del camino crítico, un LLM local en el camino principal no entra en los 30 s de B2. Las reglas deterministas son auditables y reproducibles. LangChain no recibe tools ni decide seguridad/aprobación/estado/cierre; sólo adapta output estructurada del modelo.
 
-**Consecuencias:** el compose principal no declara el servicio de LLM (se usa `docker-compose.llm.yml` opcional). Las tools de solo lectura y el servidor MCP siguen listos para futuras integraciones. En la próxima entrega, si la cátedra exige LangChain de forma estricta, se puede agregar como un adaptador (`llm_langchain.py`) sin modificar el router ni el flujo.
+**Consecuencias:** el compose principal no declara el servicio de LLM (se usa `docker-compose.llm.yml` opcional); `LANGCHAIN_HABILITADO` sólo cambia transporte del cliente, no la selección de nivel. Las tools de solo lectura y el servidor MCP siguen listos; no se agregan tools al LLM.
 
 ## D7. Transcripción completa antes del detector
 
@@ -253,19 +253,15 @@ El primer paso es un servicio `agente` que se conecta al broker, valida los mens
 **Consecuencias:** las consultas se hacen por `correlation_id`, ordenadas por `creado_ts`. La detección de loops usa esas mismas filas, excluyendo `deadline`, `loop` y `tool_timeout` de la cuenta.
 
 
-## D21. Ausencia de LangChain en la Entrega 3
+## D21. LangChain sólo adapta el cliente
 
-**Decisión:** mantener el pipeline propio de Python puro y **no incorporar LangChain** para la orquestación del LLM (Nivel 1 local y Nivel 2 nube).
+**Decisión:** incorporar `agente/sistema/llm_langchain.py` `ClienteLangChain`, **apagado por defecto** `LANGCHAIN_HABILITADO=false`. Si `true`, `llm.py` usa el adaptador sólo para Nivel 1 `ChatOllama` y Nivel 2 `ChatNVIDIA`, ambos con `with_structured_output(RespuestaAnalisis)`. Nivel1 usa `method="json_schema"`. No se usa LangGraph, no se agregan tools, no se cambia `router.py`, `flujo.py`, reglas, seguridad, aprobación, estado, repuestos, citas, cierre ni ejecutor. `LLM_HABILITADO` sigue siendo el interruptor LLM independiente.
 
-**Alternativas:** usar LangChain y `with_structured_output(Pydantic)` para las llamadas al modelo; usar LangGraph para el ruteo de los tres niveles.
+**Alternativas:** **A** adaptador opcional `llm_langchain.py`, elegida; **B** refactorizar `llm.py`, descartada por diff y fallback; **C** mantener `ClienteOllama` puro, descartada porque no cumple cátedra. **LangGraph** no, porque el ruteo ya es determinista Nivel0/1/2.
 
-**Por qué:** 
-1. El Anexo 3 exige que el LLM no bloquee el latido (heartbeat) y que caiga al determinista ante fallos. Implementar esto en LangChain obliga a pelear con sus abstracciones asíncronas y de manejo de timeouts, mientras que un `ThreadPoolExecutor` de Python puro me dio control total sobre el `futuro.result(timeout=5s)`.
-2. El enrutamiento (Router Nivel 0, 1, 2) es una función pura determinista (`router.py`). LangChain brilla cuando hay chains complejas o agentes con muchas tools; en este caso, el agente solo tiene una tarea (análisis de causas) y el ruteo debe ser predecible y auditable.
-3. Agregar LangChain en el día de la entrega arriesgaba el `docker build` por incompatibilidad de dependencias o peso de la imagen, en un entorno restringido (i3, 8 GB).
-4. La salida estructurada se resolvió directamente con **Pydantic** (`Literal` para los códigos de falla), lo que cumple el mismo propósito que `with_structured_output` sin la sobrecarga de la librería.
+**Por qué:** cátedra pide LangChain para el núcleo agente; scope mínimo es envolver cliente, no reemplazar pipeline. Preserva `_LLM_EXECUTOR`, `Future.result(timeout=...)`, Nivel1 `LLM_NIVEL1_TIMEOUT_S`, Nivel2 `LLM_NIVEL2_TIMEOUT_S`, `LLM_PLAZO_TOTAL_S`, presupuestos, `RespuestaAnalisis`, `_analisis_de_crudo`, `CODIGOS_FALLA`, `extra=forbid`, output sólo `prioridad` + `justificaciones`, fallback Nivel0. Flag `false` conserva `ClienteOllama`. Sin inyección desde datos para endpoint/modelo/config; sin output que apruebe/cierre.
 
-**Consecuencias:** el núcleo de agentes es 100% código propio. Se documenta esta desviación respecto del enunciado original de la cátedra ("Python con LangChain"). La arquitectura está preparada para envolver el cliente de Ollama/NVIDIA en un adaptador de LangChain en el futuro si la cátedra lo exige estrictamente, sin modificar el router ni el flujo.
+**Consecuencias:** `langchain`, `langchain-ollama`, `langchain-nvidia-ai-endpoints`; LangChain recibe `model`, `messages`, `base_url`, `api_key`, `temperature=0` sólo donde aplica. Salida `RespuestaAnalisis` se serializa al shape `message.content`; `_analisis_de_crudo` revalida. `prompt_eval_count`/`eval_count`/costo no se inventan; sin `include_raw`, tokens/costo LangChain quedan **no medido**. No se afirma rendimiento ni disponibilidad; builds reales no se corrieron en este issue. Compose pasa `LANGCHAIN_HABILITADO`, Ollama/NVIDIA perfiles separados; no se provisiona `qwen3.5:2b`.
 
 
 
@@ -276,7 +272,7 @@ El primer paso es un servicio `agente` que se conecta al broker, valida los mens
 
 ## E4-15 reducido. LLM local `qwen3.5:2b`
 
-**Decisión:** usar `qwen3.5:2b` como repo default para nivel 1 local. Se unifica `agente/sistema/config.py`, `docker-compose.yml` y `.env.example`. Un `LLM_MODELO` externo o `.env` explícito sigue teniendo prioridad. El artefacto local fue verificado con `ollama list`; **no se midió rendimiento**. No se descarga automáticamente; perfiles offline deben preinstalar el modelo. No se cambia `LLM_HABILITADO`, por seguridad queda `false` en `.env.example`; el compose principal ya trae `${LLM_HABILITADO:-true}`.
+**Decisión:** usar `qwen3.5:2b` como repo default para nivel 1 local. Se unifica `agente/sistema/config.py`, `docker-compose.yml` y `.env.example`. Un `LLM_MODELO` externo o `.env` explícito sigue teniendo prioridad. El artefacto local fue verificado con `ollama list`; **no se midió rendimiento**. No se descarga automáticamente; perfiles offline deben preinstalar el modelo. No se cambia `LLM_HABILITADO`, por seguridad queda `false` en `.env.example`; el compose principal trae `${LLM_HABILITADO:-false}`.
 
 **Alternativas soportadas por perfil (no medidas):** `ministral-3:3b`, `qwen3.5:4b`, `qwen3.5:9b`, `gemma4:e2b`, `gemma3:1b`, además de `qwen3.5:2b`, seleccionando `LLM_MODELO` si el artefacto existe. `qwen2.5:1.5b` queda como **medición histórica del default anterior**, no como repo default. Detalle `docs/MEDICIONES.md`.
 
@@ -286,4 +282,4 @@ El primer paso es un servicio `agente` que se conecta al broker, valida los mens
 
 
 
-Actualización Entrega Final: Se ha incorporado un adaptador opcional para LangChain (llm_langchain.py) que permite usar ChatOllama y ChatNVIDIA con salida estructurada (with_structured_output). Está controlado por la variable LANGCHAIN_HABILITADO (default: false) para garantizar que el camino determinista y el fallback local sigan funcionando sin dependencias externas en el entorno de corrección.
+D21 actualizada: LangChain integrado sólo como adaptador opcional de cliente; flag `LANGCHAIN_HABILITADO=false`; sin LangGraph ni tools.
