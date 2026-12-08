@@ -35,6 +35,10 @@ class ClienteLangChain:
                 "model": modelo,
                 "base_url": self._base_url,
                 "temperature": 0,
+                "num_ctx": 2048,
+                "num_predict": 384,
+                "num_thread": 2,
+                "reasoning": False,
                 "client_kwargs": {"timeout": effective_timeout},
             }
             if timeout_s is not None:
@@ -42,9 +46,6 @@ class ClienteLangChain:
 
                 opciones["sync_client_kwargs"] = {"transport": httpx.HTTPTransport(retries=0)}
             chat = ChatOllama(**opciones)
-            chat.num_ctx = 2048
-            chat.num_predict = 150
-            chat.reasoning = False
             return chat.with_structured_output(
                 RespuestaAnalisis,
                 method="json_schema",

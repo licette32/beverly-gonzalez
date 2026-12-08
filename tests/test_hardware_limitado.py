@@ -88,7 +88,7 @@ def test_agente_postgres_dentro_presupuesto_contrato_sin_oversubscription() -> N
     assert cpus_postgres <= 4 and memoria_postgres <= 8
 
 
-def test_chat_ollama_num_ctx_num_predict_reasoning_false() -> None:
+def test_chat_ollama_num_ctx_num_predict_num_thread_reasoning_false() -> None:
     from sistema.llm_langchain import ClienteLangChain
 
     instancias = []
@@ -106,6 +106,7 @@ def test_chat_ollama_num_ctx_num_predict_reasoning_false() -> None:
     with patch.dict(sys.modules, {"langchain_ollama": modulo}):
         cliente._cadena("qwen2.5:0.5b", timeout_s=3.0)
 
-    assert instancias[0].num_ctx == 2048
-    assert instancias[0].num_predict == 150
-    assert instancias[0].reasoning is False
+    assert instancias[0].kwargs["num_ctx"] == 2048
+    assert instancias[0].kwargs["num_predict"] == 384
+    assert instancias[0].kwargs["num_thread"] == 2
+    assert instancias[0].kwargs["reasoning"] is False

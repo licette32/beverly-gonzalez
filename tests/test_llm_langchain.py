@@ -158,6 +158,10 @@ def test_chat_ollama_structured_output_json_schema() -> None:
         "model": "qwen3.5:2b",
         "base_url": "http://localhost:11434",
         "temperature": 0,
+        "num_ctx": 2048,
+        "num_predict": 384,
+        "num_thread": 2,
+        "reasoning": False,
         "client_kwargs": {"timeout": 5.0},
     }
     assert instancias[0].schema is RespuestaAnalisis
