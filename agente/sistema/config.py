@@ -50,6 +50,12 @@ AGENTE_GRAFO = os.getenv("AGENTE_GRAFO", "true").strip().lower() in {
     "yes",
     "on",
 }
+GRAFO_CHECKPOINT = os.getenv("GRAFO_CHECKPOINT", "false").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:11434")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
 LLM_MODELO = os.getenv("LLM_MODELO", "qwen3.5:2b")

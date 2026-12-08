@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, TimeoutError as FuturesTimeoutError
 from typing import Any, TypedDict
 
-from .config import LLM_MAX_WORKERS, POSTGRES_DSN
+from .config import GRAFO_CHECKPOINT, LLM_MAX_WORKERS, POSTGRES_DSN
 from .control_flujo import ControlProceso
 from .llm import (
     MOTIVO_REVISION_HUMANA,
@@ -65,7 +65,7 @@ def _restante(analizador: AnalizadorLLM, plazo: ControlProceso) -> float:
 
 
 def _crear_checkpointer() -> Any | None:
-    if not POSTGRES_DSN:
+    if not GRAFO_CHECKPOINT or not POSTGRES_DSN:
         return None
     conexion = None
     try:

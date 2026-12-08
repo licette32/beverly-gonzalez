@@ -123,10 +123,11 @@ def test_crear_checkpointer_usa_postgres_saver_con_postgres_dsn_y_setup() -> Non
         pool_creado.append(kwargs)
         return SimpleNamespace(close=lambda: None)
 
-    with patch.object(llm_grafo, "POSTGRES_DSN", "postgresql://test"):
-        with patch.dict(sys.modules, {"langgraph.checkpoint.postgres": SimpleNamespace(PostgresSaver=crear_saver)}):
-            with patch("psycopg_pool.ConnectionPool", side_effect=crear_pool):
-                checkpointer = llm_grafo._crear_checkpointer()
+    with patch.object(llm_grafo, "GRAFO_CHECKPOINT", True):
+        with patch.object(llm_grafo, "POSTGRES_DSN", "postgresql://test"):
+            with patch.dict(sys.modules, {"langgraph.checkpoint.postgres": SimpleNamespace(PostgresSaver=crear_saver)}):
+                with patch("psycopg_pool.ConnectionPool", side_effect=crear_pool):
+                    checkpointer = llm_grafo._crear_checkpointer()
 
     assert checkpointer is saver_creado[0]
     assert saver_creado[0].setup_llamado is True
