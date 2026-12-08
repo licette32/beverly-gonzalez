@@ -57,14 +57,20 @@ def test_llm_max_workers_uno_en_config_compose_y_env_example() -> None:
     assert _compose_default(agente["environment"]["LLM_MAX_WORKERS"], "LLM_MAX_WORKERS") == "1"
 
 
-def test_qwen2_5_0_5b_documentado_como_recomendacion_sin_descarga() -> None:
-    env_comment = ENV_EXAMPLE.read_text(encoding="utf-8")
+def test_qwen2_5_1_5b_default_y_qwen3_5_2b_alternativa_documentada() -> None:
     readme = (RAIZ / "README.md").read_text(encoding="utf-8")
-    assert "qwen2.5:0.5b" in env_comment
     assert "Hardware limitado (8 GB RAM)" in readme
-    assert "qwen2.5:0.5b" in readme
-    assert "sólo si ya está en `ollama list`" in readme
-    assert _env_example()["LLM_MODELO"] == "qwen3.5:2b"
+    assert _env_example()["LLM_MODELO"] == "qwen2.5:1.5b"
+    assert "qwen2.5:1.5b" in readme
+    assert "Medido en esta PC" in readme
+    assert "3 s caliente / 17 s frío" in readme
+    assert "986 MB" in readme
+    assert "LLM_MODELO=qwen3.5:2b" in readme
+    assert "más RAM/CPU" in readme
+    assert "0,72 tok/s" in readme
+    assert "8 GB" in readme
+    assert "docker compose exec ollama ollama pull" in readme
+    assert "nivel 0 determinista" in readme
 
 
 def test_agente_postgres_dentro_presupuesto_contrato_sin_oversubscription() -> None:

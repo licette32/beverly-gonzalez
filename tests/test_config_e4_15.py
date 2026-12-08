@@ -9,7 +9,7 @@ RAIZ = Path(__file__).resolve().parents[1]
 AGENTE = RAIZ / "agente"
 
 
-def test_default_llm_model_qwen35_2b_sin_override_env() -> None:
+def test_default_llm_model_qwen25_1_5b_sin_override_env() -> None:
     env = os.environ.copy()
     env.pop("LLM_MODELO", None)
     env["PYTHONPATH"] = str(AGENTE) + os.pathsep + env.get("PYTHONPATH", "")
@@ -20,14 +20,14 @@ def test_default_llm_model_qwen35_2b_sin_override_env() -> None:
         text=True,
         env=env,
     )
-    assert resultado.stdout.strip() == "qwen3.5:2b"
+    assert resultado.stdout.strip() == "qwen2.5:1.5b"
 
 
-def test_repo_defaults_llm_model_qwen35_2b() -> None:
+def test_repo_defaults_llm_model_qwen25_1_5b() -> None:
     env_example = (RAIZ / ".env.example").read_text(encoding="utf-8")
     compose = (RAIZ / "docker-compose.yml").read_text(encoding="utf-8")
 
-    assert "LLM_MODELO=qwen3.5:2b" in env_example
-    assert "${LLM_MODELO:-qwen3.5:2b}" in compose
-    assert "${LLM_MODELO:-qwen2.5:1.5b}" not in compose
+    assert "LLM_MODELO=qwen2.5:1.5b" in env_example
+    assert "${LLM_MODELO:-qwen2.5:1.5b}" in compose
+    assert "${LLM_MODELO:-qwen3.5:2b}" not in compose
     assert "LLM_MODELO=ministral-3:3b" not in env_example

@@ -58,7 +58,7 @@ GRAFO_CHECKPOINT = os.getenv("GRAFO_CHECKPOINT", "false").strip().lower() in {
 }
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:11434")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
-LLM_MODELO = os.getenv("LLM_MODELO", "qwen3.5:2b")
+LLM_MODELO = os.getenv("LLM_MODELO", "qwen2.5:1.5b")
 LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "120"))
 LLM_COSTO_USD_POR_MTOK_ENTRADA = float(
     os.getenv("LLM_COSTO_USD_POR_MTOK_ENTRADA", "0")
