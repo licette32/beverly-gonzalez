@@ -199,6 +199,8 @@ def test_import_error_construyendo_grafo_cae_al_analizador_actual_sin_reintentar
 
 
 def test_exception_timeout_externo_con_threading_event() -> None:
+    from sistema.llm_grafo import precalentar_grafo
+
     comenzado = threading.Event()
     soltar = threading.Event()
 
@@ -212,16 +214,19 @@ def test_exception_timeout_externo_con_threading_event() -> None:
     cliente = Bloqueado()
     registro = RegistroDecisionesMemoria()
     a = analizador(cliente, agrafo=True, registro=registro, plazo_total_s=0.05, nivel1_timeout_s=0.05)
+    precalentar_grafo(a)
     inicio = time.monotonic()
-    assert analizar(a, registro) is None
-    assert time.monotonic() - inicio < 1
-    assert comenzado.is_set()
-    excedio = filas(registro, "excedio_tiempo")
-    assert excedio
-    assert any(f.argumentos.get("modelo_recibio_texto") for f in excedio)
-    assert any(f.argumentos.get("prompt_sha256") for f in excedio)
-    assert len(cliente.llamadas) == 1
-    soltar.set()
+    try:
+        assert analizar(a, registro) is None
+        assert time.monotonic() - inicio < 1
+        assert comenzado.is_set()
+        excedio = filas(registro, "excedio_tiempo")
+        assert excedio
+        assert any(f.argumentos.get("modelo_recibio_texto") for f in excedio)
+        assert any(f.argumentos.get("prompt_sha256") for f in excedio)
+        assert len(cliente.llamadas) == 1
+    finally:
+        soltar.set()
 
 
 def test_cache_evita_segunda_llamada_grafo() -> None:

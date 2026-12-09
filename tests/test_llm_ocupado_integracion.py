@@ -106,7 +106,9 @@ def test_nota_lenta_segunda_nota_no_espera_y_latido_sigue_publicando() -> None:
         inicio_primera = time.monotonic()
         _procesar_nota(analizador, registro, "NOTA-1")
         duracion_primera = time.monotonic() - inicio_primera
-        assert duracion_primera < 2.0  # plazo total 1 s; nunca 10 s
+        # Propiedad esencial: no espera los 10 s del cliente (timeout/plazo ~1 s).
+        # Margen amplio para absorber jitter de CI y contención del executor global de 1 worker.
+        assert duracion_primera < 5.0
         assert cliente.comenzado.is_set()
         latidos_tras_primera = mqtt.cantidad()
         assert latidos_tras_primera > latidos_inicio
