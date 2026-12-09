@@ -180,6 +180,225 @@ lanza `ErrorPersistenciaDecision`, `registrar_directo` sigue no relanzar.
 Bounded retry interno `RepositorioDecisionesPostgres`. Config `.env.example`,
 `docker-compose.yml`. `docs/SEGURIDAD`.
 
+## Observabilidad y disponibilidad
+
+### Logs
+
+`agente/sistema/logs.py`; `LOG_FORMAT=text|json` (default `text`; `LOG_LEVEL`;
+`main` `configurar_logging`; JSON `ts`, `level`, `logger`, `msg`,
+`correlation_id`, `nota_id`, `paso`. `contextvars` `CORRELATION_ID`, `NOTA_ID`,
+`PASO`. `WorkerNotas`, `WorkerOrdenes`, `registrar_directo`, `medir_y_registrar`.
+No `api_key`, `token`, `password`, `passwd`, `secret`, `authorization`,
+`credential`, `clave`, `LLM_API_KEY`, `NUBE_API_KEY`, `VISION_API_KEY`,
+`CLI_AUTH_TOKEN`, `MQTT`, payload ni datos sensibles; `_argumentos_seguros`;
+`sanitizar`, `_RE_BEARER`, `_RE_CLAVE_VALOR`, `_RE_QUERY_SECRETA`, `_RE_USUARIO_URL`,
+`_RE_SECRETOS_LITERALES`. CLI token no se loguea. Formato `text` preserva
+mensajes ya existentes; JSON no rompe salida `metricas`, `traza`, `habilita`,
+`cierre`, `sugerencias`. Logs y `RegistroDecisiones` son cosas distintas:
+`RegistroDecisiones` guarda `DecisionRegistrada`, `correlation_id`, `paso`,
+`modelo`, `herramienta`, `argumentos`, `tokens`, `costo_usd`, `duracion_ms`.
+
+### Métricas en memoria
+
+`agente/sistema/metricas.py`, `Metricas`, `METRICAS`, `RLock`, `Counter`,
+`deque`, `maxlen=1000`, `snapshot`, `reset`. Nunca bloquea ni lanza; valores
+no medidos son `None`. `p50`, `p95`, `count`. Las métricas son de un solo
+proceso; no hay endpoint HTTP.
+- `notas_procesadas`.
+- `eventos_por_tipo` (`SinNovedad`, `Escalado`, `AlertaSeguridad`, `Observada`,
+  `Cerrada`, `Certificada`, `Rechazada`, `Aprobada`, `Ejecutada`, etc. según
+  eventos realmente emitidos; no se inventa valor).
+- `ordenes_por_estado`; `publicar_orden`, `republicar_aprobada`, `_publish`.
+- `latencia_por_paso`, `registrar_directo`, `medir_y_registrar`, `duracion_ms`;
+  `p50`, `p95`. Se registra `procesar_nota`, `procesar_orden`, `publicar_orden`,
+  `aplicar_cierre`, etc. según `paso` real.
+- `errores`, `_log_error_decision`, logs de fallo, `Sonda`, `Latido`, `MQTT`.
+- `fallos_enlace`, `SondaEnlace.record_failure`, `_fallos`.
+- `breaker_estado` `cerrado`/`abierto`/`semiabierto`, `BackoffCircuitBreaker`.
+- `pendientes_sincronizar`, `ColaPendientes`, `Latido`, `_publicar`,
+  `_cola`, `_pendientes`, `ColaFotosPersistida` pendientes reportadas.
+- `llm_llamadas`, `llm_tokens_entrada`, `llm_tokens_salida`, `llm_tokens`,
+  `llm_costo_usd`, `_registrar_metrica_llm`, `AnalisisPropuesto.tokens_entrada`,
+  `tokens_salida`, `costo_usd`, `_tokens_de`, `_costo_crudos`; `None` si no
+  medido, nunca inferido.
+- `cuotas_excedidas`, `avisar_limites`, `CuotasOpcionales`, `_hora_ok`,
+  `ControlProceso`, `limite_entrada`, `limite_payload`, `sin_presupuesto`,
+  `CUOTA_*`, `LLM_MAX_*`, `CUOTA_TOTAL`, `CUOTA_FANOUT`, `CUOTA_PROFUNDIDAD`.
+- `mensajes_descartados`, `mensaje_malformado`, `mensaje_duplicado`,
+  `limite_payload`, `mensaje`. 
+- Exposición HTTP: **no implementada; elección del usuario `No HTTP`**. No se abre
+  puerto ni se expone `/metricas`, `/metrics`, Prometheus, JSON HTTP, token HTTP
+  ni endpoint admin. 
+- Snapshot CLI: `python -m sistema.cli metricas`. Imprime JSON `METRICAS.snapshot()`.
+  Si se ejecuta como proceso separado (`docker compose exec agente ...` sin
+  exponer HTTP), muestra el snapshot de **ese** proceso, no la memoria del
+  proceso `agente`. La lectura periódica del proceso vivo es el log
+  `resumen_metricas`; `metricas` no abre puerto. 
+- **No implementado:** HTTP nuevo, Prometheus, persistencia de métricas,
+  histogramas persistentes, dashboards, autenticación de métricas, rate limit
+  externo, claims SLO sin medición.
+
+### Resumen periódico en latido
+
+`Latido`, `_publicar`, `_resumen_metricas`, `METRICAS_RESUMEN_HABILITADO=true`,
+`METRICAS_RESUMEN_INTERVALO_S=60`, `LOG_FORMAT`. `METRICAS_RESUMEN_INTERVALO_S=0`
+o `METRICAS_RESUMEN_HABILITADO=false` apaga. `_resumen_metricas`. Summary log
+`resumen_metricas`, `json.dumps`, `enlace_ok`, `pendientes_sincronizar`. Cada
+`Latido._publicar` publica `EstadoSistema`, `ts`, `sistema`, `enlace_ok`,
+`pendientes_sincronizar`. `Latido` y alerta de seguridad no esperan backoff;
+`_procesar_seguridad` no llama `SondaEnlace.espera_s`; `SondaEnlace` no toca
+`_publicar`. `Latido` no depende de `_detener` backoff. Config
+`.env.example`, `docker-compose.yml`. 
+
+### Traza
+
+`python -m sistema.cli traza CORRELATION_ID`. `sistema.traza.reconstruir_traza`,
+`RegistroDecisiones.listar`, `DecisionRegistrada`. Reconstruye `evento`,
+`orden`, `cierre`, `evento_ids`, `orden_ids`, `cierre_ids`, `pasos`. Lee
+`publicar_orden`, `orden_id`, `evento_ids`, `estado`, `equipo`, `aprobar`,
+`rechazar`, `cerrar`, `certificar`, `observar`, `registrar_cierre` /
+`aplicar_cierre`, `cierre_id`, `nota_id`, `orden_id`. `registrar_directo`,
+`medir_y_registrar`, `MODELO_CONTROL`, `MODELO_HUMANO`, `correlation_de_orden`.
+`_argumentos_seguros`, `sanitizar`. Sin `registro`, `POSTGRES_DSN`, lista
+vacía; `RepositorioDecisionesPostgres`, `Postgres`. `correlation_id`, `id`,
+`nota_id`, `mensaje_id`, `orden_id`, `evento_id`, `evento_ids`. Si falta el id
+no se reconstruye; no se inventa. 
+- `CORRELATION_ID` contextual; `nota.recorrida_id` + `nota.id`; event id;
+  `evento_ids[0]`. `NOTA-`, `EVT-`. Ejemplo:
+  `docker compose exec agente python -m sistema.cli traza EVENTO_ID`.
+- `tests/test_observabilidad.py`, `tests/test_fallas_reliability.py`,
+  `tests/test_confiabilidad.py`, `tests/test_decisiones.py`, `tests/test_cierre*`.
+- **No implementado:** exportar `traza` a otro sistema, cierre persistente
+  aparte de `RegistroDecisiones`, reconstrucción sin id, reconstrucción sin
+  `argumentos`, cambios retroactivos en `RegistroDecisiones` antiguos.
+
+### Pruebas de falla con fakes (sin Docker / escenarios)
+
+`tests/test_fallas_reliability.py`, `tests/test_observabilidad.py`,
+`tests/test_confiabilidad.py`, `tests/test_backoff.py`, `tests/test_drenaje.py`,
+`tests/test_cola_salida.py`, `tests/test_llm_grafo*.py`, `tests/test_llm*.py`.
+Fakes; no red real, no Postgres real, no MQTT broker, no Ollama, no NVIDIA, no
+SQLite externo contenedor. Casos:
+1. `RegistroFlaky`, `RegistroSiempreFalla`, `ErrorPersistenciaDecision`,
+   `RepositorioDecisionesPostgres._ejecutar`, `_abrir_conexion`, `_ejecutar`,
+   `_clave`, `_secuencias`, `_ultimos`, `REGISTRO_DECISION_REINTENTOS`;
+   Postgres caído y recuperado; slow Postgres; sin pérdida; `id_decision`
+   estable; `ON CONFLICT (id) DO NOTHING`; no duplicar `id`.
+2. `ClienteMQTT`, `_on_connect`, `_on_message`, `_mensajes_vistos`,
+   `_marcar_visto`, `_descartar`, `_clave_mensaje`, `mensaje_malformado`,
+   `mensaje_duplicado`, `limite_payload`, `mensaje`, `ValidationError`;
+   reconectando; malformado; repetido; sin frenar resto; sin duplicar.
+3. `AnalizadorLLM`, `_llamar_modelo`, `_llamar_modelo_sync`, `_analizar_sin_grafo`,
+   `analizar_grafo`, `_registrar_metrica_llm`, `_salvar_tardia`, `LLM_OCUPADO`,
+   `FuturesTimeoutError`, `TimeoutError`, HTTP 5xx; timeout; excepción;
+   `_registrar_fallo`, `_registrar_exito`, `_circuito`, `_hora_ok`; sin perder
+   alerta/parte; recuperación sin duplicar. `Ollama`, `NVIDIA`, `nivel1`,
+   `nivel2`, `nube`, `CLIENTE_NUBE`, `LLM_NUBE`, `nivel_1`, `nivel_2`.
+4. `GrafoRecursion` / `AppError`, `app.invoke`, `_filtro_alcance`; excepción;
+   `_registrar`, `_registrar_fallo`; fallback `_fusion`, `_sin_orden`,
+   `_con_orden`, `_publicar_orden`, `_encolar_orden`, `_encolar_orden_sin_llm`,
+   `_encolar_orden_determinista`, `publicar_orden`. No se pierde evento/orden.
+5. `RepositorioOrdenesFalso`, `orden_para_reanudar`, `cargar_pendientes`,
+   `SQL_PENDIENTES`, `reanudar_pendientes`; reinicio `PendienteAprobacion`;
+   `Aprobada`; `republicar_aprobada`; mismo id; no re-transicionar; no
+   re-guardar; `ordenes_abiertas`, `_ya_abierta`, `_cache`. `ColaPendientes`
+   reinicio; `ON CONFLICT`; `id`, `payload`, `creado_ts`; `ColaFotosPersistida`.
+6. `ColaPendientes` `_conexion`, `_insertar_db`, `_flush`, `_fallback`,
+   `_procesados_memoria`, `sqlite3.OperationalError("database is locked")`;
+   `_encolar_pendiente`; no salir sin output; no silently discard; recovered;
+   `_cantidad`; `pendientes_sincronizar`. **SQLite locked**: outputs `_procesar`
+   y `_procesar_seguridad`; `_publicar_eventos_parte`; `_marcar_fotos`;
+   `_publicar_orden`; `mensaje_seguridad`; `Borrador`. 
+7. Alerta S1 `eventos_seguridad`, `mensaje_seguridad`, `_procesar_seguridad`,
+   `AlertaSeguridad`, `_publicar_orden_seguridad`, `_publicar_orden_revision_foto`,
+   `_publicar_orden`, `_encolar_orden`, `_encolar_orden_sin_llm`, orden;
+   parte `_procesar_parte`, `_procesar`, `mensaje`, `Borrador`, `SinNovedad`,
+   `Escalado`, `_publicar_eventos_parte`, `_limitar_items`, `_fotos_pendientes`;
+   `Deteccion`, `fotos`, `foto_pendiente`, `_analizar_fotos`. Con **todos los
+   límites/cuotas agotados** `CuotasOpcionales`, `permitir_llm=false`,
+   `_encolar_orden_sin_llm`, `_encolar_orden_determinista`, `_procesar_seguridad`,
+   `_procesar_parte`, `_publicar_orden`, `_procesar_respuesta`, `ManejadorCierres`,
+   `aplicar_cierre`, `cli`, `certificar`, `cerrar`, `aprobar`, `rechazar`.
+   S1, parte, orden, aprobación, rechazo, cierre, certificación no se
+   descartan ni se retrasan por cuota. La alerta y el parte salen si
+   `registro`, `_pendientes`, `_cola`, `_cola_fotos`, `mqtt`, `visión`, `LLM`
+   fallan, según lo que se pueda procesar. 
+
+### SLI
+
+#### SLI-1: `% de notas con parte o alerta válidos dentro de su plazo`
+
+**Definición.** De las notas válidas recibidas dentro de una ventana, porcentaje
+que recibe, dentro del plazo configurado, **uno** de:
+- `MensajeTablet` `Borrador`, `Pregunta`, `Borrador` resuelto, `SinNovedad`,
+  `Escalado`, `Confirmado`, `Corregida`, `CORTADO`, etc. `partes` válidos
+  según `MensajeTablet.model_validate`, `borrador`, `_procesar`, `_procesar_parte`,
+  `_procesar_seguridad`, `_publicar_borrador`, `_publicar_pregunta`; 
+- `AlertaSeguridad` + `mensaje_seguridad` + `_procesar_seguridad`, con orden o
+  alerta de seguridad, no esperar LLM/foto/`registro`;
+- **No** `mensaje_corte`, `CIERRE_SIN_TRANSCRIPCION`, `FOTOS_PENDIENTES`,
+  `foto_pendiente`, `sin_entender`, `SIN-EQUIPO`, `LIMITE_TIEMPO`, `LOOP`,
+  `CUOTA_*`, mensajes no válidos. Las condiciones con degradación sólo omiten
+  opcional, no cuentan como pérdida de alerta/parte. `FOTOS_PENDIENTES` puede
+  acompañar, no sustituye parte. 
+- **Plazo.** El plazo es el aplicable a la nota; no se inventa número. Referencias
+  `TRANSCRIPCION_LIMITE_S`, `AUDIO_TIMEOUT_S`, `PHOTO_TIMEOUT_S`, `FLUJO_LIMITE_S`,
+  `PREGUNTA_TIMEOUT_S`, `HEARTBEAT_S`, `LIMITE`, `LLM_PLAZO_TOTAL_S`, 
+  `LLM_NIVEL1_TIMEOUT_S`, `LLM_NIVEL2_TIMEOUT_S`, `LLM_TIMEOUT_S`, `METRICAS`. 
+  Para medir externamente fijar el plazo SLO por nota (p. ej. p95) antes de
+  reportar; **ningún valor numérico se afirma medido.**
+**Fuentes.** `METRICAS.notas_procesadas`, `eventos_por_tipo`, `ordenes_por_estado`,
+`latencia_por_paso`, `errores`, `cuotas_excedidas`, `mensajes_descartados`,
+`fallos_enlace`, `pendientes_sincronizar`, `llm_*`; `registrar_directo`,
+`medir_y_registrar`, `registro.listar`, `traza CORRELATION_ID`, `traza evento`;
+`EstadoSistema`, `Latido`, `Topicos.ESTADO`, `Topicos.TABLET`, `Topicos.EVENTOS`,
+`Topicos.ORDENES`, `MensajeTablet`, `EstadoOrden`, `TipoEvento`. 
+**Procedimiento.** 
+1. Recoger `resumen_metricas`, `metricas`, `traza`, `RegistroDecisiones`.
+2. Enumerar `nota_id`, `correlation_id`, `nota.recorrida_id`, `NotaRecorrida`,
+   `NotaRecorrida.id`, `evento_ids`, `orden_id`. 
+3. Marcar inicio `NotaRecorrida.ts` y fin `MensajeTablet.ts` / `EstadoSistema.ts`
+   / `DecisionRegistrada.creado_ts`. No hay timestamp de receipt MQTT persistido
+   salvo log `ts`. 
+4. Validar `MensajeTablet.model_validate`, `EstadoOrden`, `TipoEvento`, `Pantalla`,
+   `FilaParte`, `_procesar`, `_publicar`. 
+5. `numerador = notas_validas con output válido dentro_de_plazo`.
+   `denominador = notas_validas en ventana`. `SLI1 = numerador / denominador * 100`.
+   Si `denominador=0`, `None`, no `0%`. Si `numerador` no puede medirse, `None`. 
+6. Comparar `latencia_por_paso`, `p50`, `p95`, `creado_ts`, `ts`. 
+**No implementado:** persistencia histórica automática, dashboards, `SLO` numérico
+sin baseline, `libre` sin medir, `tormenta-perfecta` sin re-correr (no se corrió),
+metering externo, consumer ack de tablet, verificar render en tablet, 
+ack por `MensajeTablet`. `mqtt.publicar` sólo `MQTT_ERR_SUCCESS`, no tablet ack.
+Cuotas sin calibrar con datos reales de `libre`; `tormenta-perfecta` peak=4 no
+es calibración SLI.
+
+#### SLI-2: `continuidad del latido`
+
+**Definición.** Sobre una ventana, porcentaje de intervalos esperados entre
+`Latido._publicar` / `EstadoSistema` sin huecos superiores a `k * HEARTBEAT_S`
+(o `k * intervalo_s`), con `k` fijado antes de medir; `sistema`, `enlace_ok`,
+`pendientes_sincronizar`, `ts`. `Latido._publicar`, `_resumen_metricas`,
+`_detener`, `detener`, `run`, `_valor`. 
+**Fuentes.** `Latido`, `EstadoSistema`, `Topicos.ESTADO`, `METRICAS`,
+`RegistroDecisiones`, `metricas`, `resumen_metricas`, `enlace_ok`, `fallos`,
+`errores`. `METRICAS.registrar_error`. `pendientes_sincronizar` durante corte
+sube y vuelve a `0`, pero no es sustituto de continuidad. 
+**Procedimiento.** 
+1. Guardar serie `ts` de `EstadoSistema` (log `ts`, `Latido` `datetime.now`,
+   `EstadoSistema.ts`, `METRICAS`, `RegistroDecisiones` si se agrega export; hoy
+   no se persisten latidos automáticamente en `RegistroDecisiones`). 
+2. `intervalos_esperados = floor(ventana / intervalo)`.
+   `intervalos_sin_hueco = intervalos_esperados - huecos`. 
+   `SLI2 = intervalos_sin_hueco / intervalos_esperados * 100`. 
+3. Considerar `enlace_ok` real pero no confundir `enlace_ok=false` con
+   `Latido` no emitido; SLI-2 mide heartbeat, no enlace externo. `Sonda`,
+   `SondaEnlace._arriba`, `_al_cambio`, `_marcar`, `record_success`, `record_failure`.
+4. Correlacionar `fallos_enlace`, `breaker`, `pendientes`, `errores`, `traza`. 
+**No implementado:** registro persistente de latidos, alertas, paging, monitoreo
+   externo, `SLO` numérico sin datos reales. `METRICAS` en memoria no sobrevive
+   reinicio; `_ultimo_resumen` es memoria. No se afirma `99.9`, `99.99`, uptime
+   ni valores no medidos. 
 ## No implementado / limitaciones conocidas
 
 ### Broker del curso abierto
