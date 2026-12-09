@@ -489,7 +489,6 @@ def analizar_grafo(
             modelo=analizador._modelo,
         )
         return None
-    # Si ya hay una llamada al modelo en curso (worker ocupado): no encolar otra.
     if _llm_ocupado():
         _registrar(
             analizador, estado, PASO_ANALISIS_LLM, RESULTADO_LLM_OCUPADO,

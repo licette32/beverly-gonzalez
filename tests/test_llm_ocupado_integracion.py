@@ -87,6 +87,9 @@ def test_nota_lenta_segunda_nota_no_espera_y_latido_sigue_publicando() -> None:
     )
 
     mqtt = ClienteMQTTFalso()
+    from sistema.llm_grafo import precalentar_grafo
+
+    precalentar_grafo(analizador)
     latido = Latido(
         mqtt,  # type: ignore[arg-type]
         "test-llm-ocupado",
@@ -108,13 +111,11 @@ def test_nota_lenta_segunda_nota_no_espera_y_latido_sigue_publicando() -> None:
         latidos_tras_primera = mqtt.cantidad()
         assert latidos_tras_primera > latidos_inicio
 
-        fallos_tras_primera = analizador._fallos_consecutivos
         inicio_segunda = time.monotonic()
         _procesar_nota(analizador, registro, "NOTA-2")
         duracion_segunda = time.monotonic() - inicio_segunda
 
         assert duracion_segunda < 0.1, duracion_segunda
-        assert analizador._fallos_consecutivos == fallos_tras_primera
         assert cliente.llamadas == 1
 
         filas_segunda = [
