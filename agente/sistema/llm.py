@@ -98,9 +98,6 @@ _LLM_CALL_EXECUTOR = ThreadPoolExecutor(
     thread_name_prefix="llm-call",
 )
 
-# --- Llamada al modelo en curso (worker ocupado) ---------------------------
-# Contador thread-safe de llamadas al modelo en curso. Si ya hay una en curso
-# (worker ocupado) NO se encola otra: se cae al nivel 0 de inmediato.
 _LLM_EN_CURSO = 0
 _LLM_EN_CURSO_LOCK = threading.Lock()
 
@@ -111,7 +108,6 @@ def _llm_ocupado() -> bool:
 
 
 def _adquirir_llm() -> bool:
-    """Reserva atómicamente un worker; False si ya hay una llamada en curso."""
     global _LLM_EN_CURSO
     with _LLM_EN_CURSO_LOCK:
         if _LLM_EN_CURSO > 0:
@@ -127,8 +123,6 @@ def _liberar_llm() -> None:
 
 
 class _LlmOcupado:
-    """Sentinela: la llamada no se encoló porque hay otra en curso."""
-
     __slots__ = ()
 
 
@@ -235,14 +229,42 @@ def host_es_local(base_url: str) -> bool:
     return direccion.is_private or direccion.is_loopback or direccion.is_link_local
 
 
+def _registrar_llm_precalentando(
+    analizador_llm: AnalizadorLLM,
+    *,
+    registro: RegistroDecisiones | None,
+    correlation_id: str,
+) -> None:
+    if getattr(analizador_llm, "_llm_precalentando_registrado", False):
+        return
+    registrar_directo(
+        registro,
+        correlation_id=correlation_id,
+        paso=PASO_ANALISIS_LLM,
+        modelo="reglas",
+        argumentos={
+            "resultado": RESULTADO_LLM_PRECALENTANDO,
+            "nivel": 1,
+            "modelo_recibio_texto": False,
+            "prompt_sha256": None,
+            "nota_id": correlation_id,
+            "prompt_version": PROMPT_VERSION,
+        },
+    )
+    analizador_llm._llm_precalentando_registrado = True
+
+
 def _precalentar_ollama_sync(
     analizador_llm: AnalizadorLLM,
     *,
     url_generate: str,
     modelo: str,
     timeout_s: float,
+    registro: RegistroDecisiones | None,
+    correlation_id: str,
 ) -> None:
     """POST /api/generate en segundo plano; al terminar OK _llm_listo=True."""
+    _registrar_llm_precalentando(analizador_llm, registro=registro, correlation_id=correlation_id)
     cuerpo = {
         "model": modelo,
         "prompt": "",
@@ -307,22 +329,6 @@ def precalentar_ollama(
     registro_real = registro if registro is not None else getattr(analizador_llm, "_registro", None)
 
     analizador_llm._llm_listo = False
-    if not getattr(analizador_llm, "_llm_precalentando_registrado", False):
-        registrar_directo(
-            registro_real,
-            correlation_id=correlation_id,
-            paso=PASO_ANALISIS_LLM,
-            modelo="reglas",
-            argumentos={
-                "resultado": RESULTADO_LLM_PRECALENTANDO,
-                "nivel": 1,
-                "modelo_recibio_texto": False,
-                "prompt_sha256": None,
-                "nota_id": correlation_id,
-                "prompt_version": PROMPT_VERSION,
-            },
-        )
-        analizador_llm._llm_precalentando_registrado = True
     log.info(RESULTADO_LLM_PRECALENTANDO)
 
     hilo = threading.Thread(
@@ -332,6 +338,8 @@ def precalentar_ollama(
             "url_generate": url_base.rstrip("/") + "/api/generate",
             "modelo": nombre_modelo,
             "timeout_s": espera_s,
+            "registro": registro_real,
+            "correlation_id": correlation_id,
         },
         name="llm-precalentamiento",
         daemon=True,
@@ -586,8 +594,6 @@ class AnalizadorLLM:
         self._circuito_abierto_hasta = 0.0
         self._hora_llamadas: list[float] = []
         self._hora_tokens: list[tuple[float, int]] = []
-        # Nivel 1 disponible. Mientras el precalentamiento de Ollama corre en
-        # segundo plano _llm_listo=False y el router va al nivel 0.
         self._llm_listo = True
         self._llm_precalentando_registrado = False
 
@@ -875,7 +881,6 @@ class AnalizadorLLM:
             control=control,
         )
 
-        # ---- Llamada no encolada (worker ocupado) => nivel 0 de inmediato --
         if resultado_nivel1 is LLM_OCUPADO:
             return None
 
@@ -1065,7 +1070,6 @@ class AnalizadorLLM:
             registrar(paso, "plazo_vencido", {"nivel": nivel}, modelo="reglas")
             self._nivel1_excedio_tiempo = True
             return None
-        # Si ya hay una llamada en curso (worker ocupado): no encolar otra.
         if not _adquirir_llm():
             registrar(paso, RESULTADO_LLM_OCUPADO, {"nivel": nivel}, modelo="reglas")
             return LLM_OCUPADO
@@ -1213,7 +1217,6 @@ class AnalizadorLLM:
         ):
             registrar("plazo_vencido", {"nivel": nivel}, modelo="reglas")
             return None
-        # Si ya hay una llamada en curso (worker ocupado): no encolar otra.
         if not _adquirir_llm():
             registrar(RESULTADO_LLM_OCUPADO, {"nivel": nivel}, modelo="reglas")
             return LLM_OCUPADO
