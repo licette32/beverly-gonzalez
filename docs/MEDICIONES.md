@@ -25,7 +25,7 @@ Regla: **solo se reportan números que se midieron**. Todo lo demás va como `SU
 
 **Decisión repo:** `LLM_MODELO` default `qwen2.5:1.5b` en `agente/sistema/config.py`, `docker-compose.yml` y `.env.example`. Un `.env` o `LLM_MODELO` externo sigue teniendo prioridad. No se descarga automáticamente; en un perfil offline debe existir el artefacto.
 
-**Modelo por defecto medido en esta PC (histórico):** `qwen2.5:1.5b`, **3 s caliente / 17 s frío / 986 MB**; ver sección *Histórico Nivel 1 local*. **No hay benchmark de modelos E4-15 nuevo**: latencia p50/p95, `eval_count`, `prompt_eval_count`, RAM, % JSON válido, match con top-1, embeddings `EmbeddingsHash` vs `bge-m3`, concurrencia Whisper+LLM+Postgres, dimensionado, cloud/visión/transcripción/versionado no medidos; la cifra `0,72 tok/s` para `qwen3.5:2b`, abajo, es una medición puntual, no un benchmark E4-15. **D9 sin cambios.**
+**Modelo por defecto medido en esta PC (histórico):** `qwen2.5:1.5b`, **3 s caliente / 17 s frío / 986 MB**; ver sección *Histórico Nivel 1 local*. **No hay benchmark de modelos E4-15 nuevo ni de las opciones versionadas**: latencia p50/p95, `eval_count`, `prompt_eval_count`, RAM, % JSON válido, match con top-1, embeddings `EmbeddingsHash` vs `bge-m3`, concurrencia Whisper+LLM+Postgres, dimensionado, cloud/visión/transcripción/versionado no medidos; la cifra `0,72 tok/s` para `qwen3.5:2b`, abajo, es una medición puntual, no un benchmark E4-15. **D9 sin cambios.**
 
 **Alternativa para equipos con más RAM/CPU:** `LLM_MODELO=qwen3.5:2b`. **No viable medido** en la PC de prueba de 8 GB (**0,72 tok/s** en una corrida en frío); no se afirma que corra bien en otro hardware.
 
@@ -44,6 +44,17 @@ Regla: **solo se reportan números que se midieron**. Todo lo demás va como `SU
 | `gemma3-1b` | `gemma3:1b` | No verificado | **No medido** |
 
 “Soportado por perfil” aquí significa selección documentada vía `LLM_MODELO`, no instalación, digest pinning ni garantía de memoria/latencia. No se inventa `SUPUESTO` como medición. Las cifras `qwen2.5` abajo son mediciones históricas del modelo por defecto.
+
+### Opciones de generación versionadas — `agente/sistema/modelos.py` (`MODELOS_VERSION=1`)
+
+| Nivel | Modelo / tag | Opciones efectivas | Estado |
+|---|---|---|---|
+| Local | `qwen2.5:1.5b` | `temperature=0`, `seed=42`, `num_ctx=2048`, `num_predict=1024`, `num_thread=2`, `keep_alive=-1` | MEDIDO (código); efecto no medido |
+| Nube | `nvidia/nemotron-3.5-lightning-30b-a3b` | `temperature=0`, `seed=42`, `max_tokens=1024` | MEDIDO (código); efecto no medido |
+
+`num_predict` local y `max_tokens` nube se atan a `LLM_MAX_TOKENS_POR_LLAMADA` (default 1024). `config.py` importa nombre/tag y opciones desde `modelos.py`; cada opción tiene su razón en ese archivo. El tope del prompt es `num_ctx - num_predict = 2048 - 1024 = 1024` tokens; `_recortar_mensajes` usa 3072 caracteres (3 chars/token) e incluye system+user, por lo que 1024 de prompt + 1024 de salida = 2048 y no se pisan. El prompt típico de tests (977 caracteres ≈ 244–326 tokens) queda intacto.
+
+**No medido:** latencia, RAM, `prompt_eval_count`, `eval_count`, JSON válido, top-1 ni calidad con estas opciones. No hay `prompt_eval_count` local medido en el repo ni en logs; **330/70 por llamada sigue `SUPUESTO`**. La única medición real de tokens es NVIDIA **34 entrada / 50 salida** (una muestra, 8,29 s). `LLM_MODELO` permite usar los modelos documentados por perfil, pero no se re-midieron.
 
 ### E4-15 reducido — escenarios re-corridos — NO VIGENTES (medidos con `qwen3.5:2b`)
 
