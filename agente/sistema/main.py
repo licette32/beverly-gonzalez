@@ -20,6 +20,8 @@ from .config import (
     ENLACE_SONDA_URL,
     HEARTBEAT_S,
     INDEXAR_PG_AL_ARRANCAR,
+    METRICAS_RESUMEN_HABILITADO,
+    METRICAS_RESUMEN_INTERVALO_S,
     LLM_API_KEY,
     LLM_BASE_URL,
     LLM_COSTO_USD_POR_MTOK_ENTRADA,
@@ -177,10 +179,11 @@ def _lanzar_indexado() -> None:
 
 
 def main() -> None:
-    logging.basicConfig(
-        level=LOG_LEVEL,
-        format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-    )
+    from .logs import configurar_logging
+
+    from .config import LOG_FORMAT
+
+    configurar_logging(LOG_LEVEL, LOG_FORMAT)
 
     transcriptor = Transcriptor()
     repositorio = crear_repositorio(POSTGRES_DSN)
@@ -390,6 +393,8 @@ def main() -> None:
         HEARTBEAT_S,
         pendientes=pendientes_totales,
         enlace_ok=lambda: sonda_enlace.arriba,
+        resumen_habilitado=METRICAS_RESUMEN_HABILITADO,
+        resumen_intervalo_s=METRICAS_RESUMEN_INTERVALO_S,
     )
     latido.start()
 

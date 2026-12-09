@@ -111,6 +111,9 @@ def _parser() -> argparse.ArgumentParser:
     observar.add_argument("orden_id")
     observar.add_argument("--motivo")
     observar.add_argument("--desde-habilita", action="store_true")
+    subcomandos.add_parser("metricas")
+    traza = subcomandos.add_parser("traza")
+    traza.add_argument("correlation_id")
     subcomandos.add_parser("cierre").add_argument("orden_id")
     habilita = subcomandos.add_parser("habilita")
     habilita.add_argument("orden_id")
@@ -133,6 +136,23 @@ def main(
     args = parser.parse_args(argv)
     if registro is None and POSTGRES_DSN:
         registro = RepositorioDecisionesPostgres(POSTGRES_DSN)
+    if args.comando == "metricas":
+        from sistema.metricas import METRICAS
+
+        print(json.dumps(METRICAS.snapshot(), ensure_ascii=False, indent=2, default=str))
+        return 0
+    if args.comando == "traza":
+        from sistema.traza import reconstruir_traza
+
+        print(
+            json.dumps(
+                reconstruir_traza(args.correlation_id, registro),
+                ensure_ascii=False,
+                indent=2,
+                default=str,
+            )
+        )
+        return 0
     if args.comando == "sugerencias":
         sugerencias = Sugerencias(ruta=RUTA_COLA_SALIDA)
         try:

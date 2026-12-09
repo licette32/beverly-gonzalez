@@ -251,6 +251,33 @@ class WorkerOrdenes(threading.Thread):
         evento = trabajo.evento
         correlation_id = evento.id
         equipo = evento.equipo or ""
+        try:
+            from .logs import CORRELATION_ID, NOTA_ID, PASO
+
+            contexto_correlation = CORRELATION_ID.set(correlation_id)
+            contexto_nota = NOTA_ID.set(evento.nota_ids[0] if evento.nota_ids else evento.id)
+            contexto_paso = PASO.set("procesar_orden")
+        except Exception:
+            contexto_correlation = contexto_nota = contexto_paso = None
+        try:
+            self._procesar_trabajo_con_contexto(trabajo)
+        finally:
+            try:
+                from .logs import CORRELATION_ID, NOTA_ID, PASO
+
+                if contexto_correlation is not None:
+                    CORRELATION_ID.reset(contexto_correlation)
+                if contexto_nota is not None:
+                    NOTA_ID.reset(contexto_nota)
+                if contexto_paso is not None:
+                    PASO.reset(contexto_paso)
+            except Exception:
+                pass
+
+    def _procesar_trabajo_con_contexto(self, trabajo: TrabajoOrden) -> None:
+        evento = trabajo.evento
+        correlation_id = evento.id
+        equipo = evento.equipo or ""
         estado_bombas = self._estado_actual()
         historial = self._historial(equipo, correlation_id)
         opciones: dict[str, Any] = {}
@@ -311,6 +338,12 @@ class WorkerOrdenes(threading.Thread):
                     None,
                     self._publicador,
                     repositorio=self._repositorio,
+                    argumentos={
+                        "orden_id": orden.id,
+                        "evento_ids": list(orden.evento_ids),
+                        "estado": orden.estado.value,
+                        "equipo": orden.equipo,
+                    },
                 )
                 break
             except ErrorEstadoEsperado as exc:

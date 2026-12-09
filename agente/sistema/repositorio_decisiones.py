@@ -234,6 +234,12 @@ def _log_error_decision(
     exc: Exception,
 ) -> None:
     try:
+        from .metricas import METRICAS
+
+        METRICAS.registrar_error()
+    except Exception:
+        pass
+    try:
         log.exception(
             "no se pudo persistir decisión en Postgres paso=%s correlation_id=%s payload=%s error=%s",
             paso,
@@ -486,6 +492,12 @@ def registrar_directo(
     costo_usd: float | None = 0.0,
     duracion_ms: int = 0,
 ) -> None:
+    try:
+        from .metricas import METRICAS
+
+        METRICAS.registrar_latencia(str(paso or "sin_paso"), max(0, int(duracion_ms)) / 1000.0)
+    except Exception:
+        pass
     if registro is None:
         return
     try:

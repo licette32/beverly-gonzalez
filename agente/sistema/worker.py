@@ -185,6 +185,38 @@ class WorkerNotas(threading.Thread):
         nota = trabajo.nota
         ruta = trabajo.ruta
         t1 = time.perf_counter()
+        try:
+            from .metricas import METRICAS
+
+            METRICAS.registrar_nota_procesada()
+        except Exception:
+            pass
+        try:
+            from .logs import CORRELATION_ID, NOTA_ID, PASO
+
+            contexto_correlation = CORRELATION_ID.set(nota.recorrida_id or nota.id)
+            contexto_nota = NOTA_ID.set(nota.id)
+            contexto_paso = PASO.set("procesar_nota")
+        except Exception:
+            contexto_correlation = contexto_nota = contexto_paso = None
+        try:
+            self._procesar_con_contexto(trabajo, nota, ruta, t1)
+        finally:
+            try:
+                from .logs import CORRELATION_ID, NOTA_ID, PASO
+
+                if contexto_correlation is not None:
+                    CORRELATION_ID.reset(contexto_correlation)
+                if contexto_nota is not None:
+                    NOTA_ID.reset(contexto_nota)
+                if contexto_paso is not None:
+                    PASO.reset(contexto_paso)
+            except Exception:
+                pass
+
+    def _procesar_con_contexto(
+        self, trabajo: TrabajoNota, nota: NotaRecorrida, ruta: Path | None, t1: float
+    ) -> None:
         texto = ""
         detecciones = []
         if ruta is None:

@@ -88,7 +88,19 @@ def aplicar_cierre(
         return ejecutada
 
     return medir_y_registrar(
-        registro, correlation_de_orden(orden), "aplicar_cierre", aplicar
+        registro,
+        correlation_de_orden(orden),
+        "aplicar_cierre",
+        aplicar,
+        argumentos={
+            "cierre_id": nota.id,
+            "nota_id": nota.id,
+            "orden_id": orden.id,
+            "evento_ids": list(orden.evento_ids),
+            "estado": EstadoOrden.ejecutada.value,
+            "empresa": nota.empresa,
+            "tecnico": nota.tecnico,
+        },
     )
 
 

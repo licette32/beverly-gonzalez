@@ -216,6 +216,12 @@ def publicar_orden(
             raise ErrorEstadoEsperado(decidida.id, estado_esperado)
 
     publicador(Topicos.ORDENES, decidida)
+    try:
+        from .metricas import METRICAS
+
+        METRICAS.registrar_orden(decidida.estado.value)
+    except Exception:
+        pass
     if registro is not None:
         registro.set(decidida.id, decidida.estado)
     return decidida

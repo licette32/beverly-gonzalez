@@ -15,10 +15,18 @@ ESCENARIO_NOMBRE = os.getenv(
     "ESCENARIO_NOMBRE", os.getenv("PLANTA_ESCENARIO", "sin-escenario")
 )
 HEARTBEAT_S = int(os.getenv("HEARTBEAT_S", "30"))
+METRICAS_RESUMEN_HABILITADO = os.getenv("METRICAS_RESUMEN_HABILITADO", "true").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+METRICAS_RESUMEN_INTERVALO_S = float(os.getenv("METRICAS_RESUMEN_INTERVALO_S", "60"))
 ENLACE_SONDA_URL = os.getenv("ENLACE_SONDA_URL", "http://enlace:8081/estado")
 ENLACE_SONDA_TIMEOUT_S = float(os.getenv("ENLACE_SONDA_TIMEOUT_S", "2"))
 ENLACE_SONDA_INTERVALO_S = float(os.getenv("ENLACE_SONDA_INTERVALO_S", "5"))
 LOG_LEVEL = os.getenv("LOG_LEVEL", "INFO").upper()
+LOG_FORMAT = os.getenv("LOG_FORMAT", "text").strip().lower()
 PLANTA_BASE_URL = os.getenv("PLANTA_BASE_URL", "http://sim:8100")
 AUDIO_TIMEOUT_S = float(os.getenv("AUDIO_TIMEOUT_S", "60"))
 AUDIO_INTENTOS = int(os.getenv("AUDIO_INTENTOS", "3"))

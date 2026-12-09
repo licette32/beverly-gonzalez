@@ -1266,6 +1266,7 @@ class AnalizadorLLM:
             duracion_ms = max(0, int((time.perf_counter() - inicio) * 1000))
             self._nivel1_excedio_tiempo = True
             self._registrar_fallo()
+            _registrar_metrica_llm(llamadas=1)
             futuro.cancel()
             futuro.add_done_callback(
                 lambda f, _corr=correlation_id, _eq=equipo, _modelo=modelo, _huella=huella, _prompt=traza["prompt_sha256"], _opciones=opciones: self._salvar_tardia(
@@ -1291,6 +1292,7 @@ class AnalizadorLLM:
         except Exception as exc:
             duracion_ms = max(0, int((time.perf_counter() - inicio) * 1000))
             self._registrar_fallo()
+            _registrar_metrica_llm(llamadas=1)
             self._nivel1_excedio_tiempo = "timeout" in type(exc).__name__.lower() or "timeout" in str(exc).lower()
             registrar(
                 paso, "error", {**traza, "nivel": nivel, "detalle": type(exc).__name__},
@@ -1311,6 +1313,7 @@ class AnalizadorLLM:
         )
         if analisis is None:
             self._registrar_fallo()
+            _registrar_metrica_llm(llamadas=1)
             registrar(
                 paso, "invalido",
                 {**traza, "nivel": nivel, "motivo": "ValidationError"},
@@ -1319,6 +1322,12 @@ class AnalizadorLLM:
             )
             return None
 
+        _registrar_metrica_llm(
+            llamadas=1,
+            tokens_entrada=analisis.tokens_entrada,
+            tokens_salida=analisis.tokens_salida,
+            costo_usd=analisis.costo_usd,
+        )
         tokens_entrada = analisis.tokens_entrada
         tokens_salida = analisis.tokens_salida
         tokens = _tokens_de(analisis)
@@ -1433,6 +1442,7 @@ class AnalizadorLLM:
         except FuturesTimeoutError:
             duracion_ms = max(0, int((time.perf_counter() - inicio) * 1000))
             self._registrar_fallo()
+            _registrar_metrica_llm(llamadas=1)
             self._nivel1_excedio_tiempo = True
             futuro_modelo.cancel()
             registrar(
@@ -1443,6 +1453,7 @@ class AnalizadorLLM:
         except Exception as exc:
             duracion_ms = max(0, int((time.perf_counter() - inicio) * 1000))
             self._registrar_fallo()
+            _registrar_metrica_llm(llamadas=1)
             resultado = (
                 "excedio_tiempo"
                 if isinstance(exc, TimeoutError) or "timeout" in type(exc).__name__.lower()
@@ -1473,6 +1484,7 @@ class AnalizadorLLM:
         )
         if analisis is None:
             self._registrar_fallo()
+            _registrar_metrica_llm(llamadas=1)
             registrar(
                 "invalido", {**traza, "nivel": nivel, "motivo": "ValidationError"},
                 modelo=modelo, duracion_ms=duracion_ms,
@@ -1480,6 +1492,12 @@ class AnalizadorLLM:
             )
             return None
 
+        _registrar_metrica_llm(
+            llamadas=1,
+            tokens_entrada=analisis.tokens_entrada,
+            tokens_salida=analisis.tokens_salida,
+            costo_usd=analisis.costo_usd,
+        )
         tokens_entrada = analisis.tokens_entrada
         tokens_salida = analisis.tokens_salida
         tokens = _tokens_de(analisis)
@@ -1535,6 +1553,12 @@ class AnalizadorLLM:
             return
         if analisis is None:
             return
+        _registrar_metrica_llm(
+            llamadas=0,
+            tokens_entrada=analisis.tokens_entrada,
+            tokens_salida=analisis.tokens_salida,
+            costo_usd=analisis.costo_usd,
+        )
         registrar_directo(
             self._registro,
             correlation_id=correlation_id,
@@ -1562,6 +1586,26 @@ class AnalizadorLLM:
                 )
             except Exception:
                 log.exception("no se pudo guardar la sugerencia tardía")
+
+
+def _registrar_metrica_llm(
+    *,
+    llamadas: int = 1,
+    tokens_entrada: int | None = None,
+    tokens_salida: int | None = None,
+    costo_usd: float | None = None,
+) -> None:
+    try:
+        from .metricas import METRICAS
+
+        METRICAS.registrar_llm(
+            llamadas=llamadas,
+            tokens_entrada=tokens_entrada,
+            tokens_salida=tokens_salida,
+            costo_usd=costo_usd,
+        )
+    except Exception:
+        pass
 
 
 def _tokens_de(resultado: AnalisisPropuesto | None) -> int:

@@ -240,6 +240,19 @@ def avisar_limites(
 ) -> None:
     if not limites:
         return
+    try:
+        from .metricas import METRICAS
+
+        cuotas = [
+            limite
+            for limite in limites
+            if limite.motivo.startswith("cuota_")
+            or limite.motivo in {"sin_presupuesto", "CUOTA_TOTAL", "CUOTA_FANOUT"}
+        ]
+        if cuotas:
+            METRICAS.registrar_cuota_excedida(len(cuotas))
+    except Exception:
+        pass
     nota_id = limitar_identificador(nota_id)
     if publicar is not None and publicar_tablet:
         motivo = ":".join(sorted(limite.motivo for limite in limites))

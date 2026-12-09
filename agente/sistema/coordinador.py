@@ -5,7 +5,7 @@ import queue
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
-from typing import Callable
+from typing import Any, Callable
 
 from planta_contrato import (
     EstadoOrden,
@@ -132,6 +132,12 @@ class CoordinadorPartes:
                         self._cliente.publicar,
                         self._registro_ordenes,
                         self._repositorio_ordenes,
+                        argumentos={
+                            "orden_id": orden.id,
+                            "evento_ids": list(orden.evento_ids),
+                            "estado": orden.estado.value,
+                            "equipo": orden.equipo,
+                        },
                     )
                 except Exception:
                     log.exception(
@@ -155,6 +161,12 @@ class CoordinadorPartes:
                         "no se pudo re-publicar la orden aprobada %s", orden.id
                     )
                     continue
+                try:
+                    from .metricas import METRICAS
+
+                    METRICAS.registrar_orden(orden.estado.value)
+                except Exception:
+                    pass
                 registrar_directo(
                     self._registro,
                     correlation_id=correlation_id,
@@ -162,6 +174,7 @@ class CoordinadorPartes:
                     modelo=MODELO_CONTROL,
                     argumentos={
                         "orden_id": orden.id,
+                        "evento_ids": list(orden.evento_ids),
                         "estado": orden.estado.value,
                         "equipo": orden.equipo,
                     },
@@ -198,18 +211,23 @@ class CoordinadorPartes:
     ) -> None:
         for item in items:
             self._almacen_anomalias.registrar(anomalia_desde_item(item, nota.ts))
-        if self._pendientes is not None and self._fotos_pendientes(nota, (), ()):
-            self._pendientes.agregar(f"fotos:{nota.id}")
+        if self._fotos_pendientes(nota, (), ()):
+            self._encolar_pendiente(f"fotos:{nota.id}")
         for evento in eventos_parte(nota, items):
+            try:
+                from .metricas import METRICAS
+
+                METRICAS.registrar_evento(evento.tipo.value)
+            except Exception:
+                pass
             self._cliente.publicar(Topicos.EVENTOS, evento)
             # Cola de salida (solo si el enlace está caído): ya se publicó al
             # broker local; al drenar se CONFIRMA sin reemitir (E3, sin duplicados).
-            if self._pendientes is not None:
-                self._pendientes.agregar(
-                    f"evento:{evento.id}",
-                    tipo="evento",
-                    payload=evento.model_dump(mode="json"),
-                )
+            self._encolar_pendiente(
+                f"evento:{evento.id}",
+                tipo="evento",
+                payload=evento.model_dump(mode="json"),
+            )
             if evento.tipo is TipoEvento.escalado:
                 self._encolar_evento_parte(
                     evento, items, nota, permitir_llm=permitir_llm
@@ -336,6 +354,22 @@ class CoordinadorPartes:
         )
         return limitados
 
+    def _encolar_pendiente(
+        self, identificador: str, tipo: str | None = None, payload: Any = None
+    ) -> None:
+        if self._pendientes is None:
+            return
+        try:
+            self._pendientes.agregar(identificador, tipo=tipo, payload=payload)
+        except Exception:
+            try:
+                from .metricas import METRICAS
+
+                METRICAS.registrar_error()
+            except Exception:
+                pass
+            log.exception("no se pudo encolar pendiente %s; se conserva la salida", identificador)
+
     def _fotos_pendientes(
         self,
         nota: NotaRecorrida,
@@ -362,16 +396,22 @@ class CoordinadorPartes:
         if pendiente:
             self._notas_analizadas.discard(nota.id)
             if self._pendientes is not None:
-                self._pendientes.agregar(f"foto:{nota.id}")
-                self._pendientes.agregar(f"fotos:{nota.id}")
+                self._encolar_pendiente(f"foto:{nota.id}")
+                self._encolar_pendiente(f"fotos:{nota.id}")
             if self._cola_fotos is not None:
                 for url in nota.fotos:
-                    self._cola_fotos.agregar(nota, url)
+                    try:
+                        self._cola_fotos.agregar(nota, url)
+                    except Exception:
+                        log.exception("no se pudo encolar foto pendiente %s", url)
         else:
             self._notas_analizadas.add(nota.id)
             if self._cola_fotos is not None:
                 for url in nota.fotos:
-                    self._cola_fotos.retirar(nota.id, url)
+                    try:
+                        self._cola_fotos.retirar(nota.id, url)
+                    except Exception:
+                        log.exception("no se pudo retirar foto pendiente %s", url)
 
     def _procesar_seguridad(
         self,
@@ -386,13 +426,18 @@ class CoordinadorPartes:
 
         eventos = eventos_seguridad(nota, detecciones)
         for evento in eventos:
+            try:
+                from .metricas import METRICAS
+
+                METRICAS.registrar_evento(evento.tipo.value)
+            except Exception:
+                pass
             self._cliente.publicar(Topicos.EVENTOS, evento)
-            if self._pendientes is not None:
-                self._pendientes.agregar(
-                    f"evento:{evento.id}",
-                    tipo="evento",
-                    payload=evento.model_dump(mode="json"),
-                )
+            self._encolar_pendiente(
+                f"evento:{evento.id}",
+                tipo="evento",
+                payload=evento.model_dump(mode="json"),
+            )
 
         self._cliente.publicar(
             Topicos.TABLET,
@@ -498,14 +543,19 @@ class CoordinadorPartes:
             self._cliente.publicar,
             self._registro_ordenes,
             self._repositorio_ordenes,
+            argumentos={
+                "orden_id": decidida.id,
+                "evento_ids": list(decidida.evento_ids),
+                "estado": decidida.estado.value,
+                "equipo": decidida.equipo,
+            },
         )
         if publicada is not None:
-            if self._pendientes is not None:
-                self._pendientes.agregar(
-                    f"orden:{publicada.id}",
-                    tipo="orden",
-                    payload=publicada.model_dump(mode="json"),
-                )
+            self._encolar_pendiente(
+                f"orden:{publicada.id}",
+                tipo="orden",
+                payload=publicada.model_dump(mode="json"),
+            )
             log.info(
                 "nota %s seguridad: orden %s pendiente por daño estructural publicada",
                 nota.id,
@@ -547,9 +597,15 @@ class CoordinadorPartes:
             self._cliente.publicar,
             self._registro_ordenes,
             self._repositorio_ordenes,
+            argumentos={
+                "orden_id": decidida.id,
+                "evento_ids": list(decidida.evento_ids),
+                "estado": decidida.estado.value,
+                "equipo": decidida.equipo,
+            },
         )
-        if publicada is not None and self._pendientes is not None:
-            self._pendientes.agregar(
+        if publicada is not None:
+            self._encolar_pendiente(
                 f"orden:{publicada.id}",
                 tipo="orden",
                 payload=publicada.model_dump(mode="json"),
