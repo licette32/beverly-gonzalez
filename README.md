@@ -10,7 +10,7 @@
 ![Ollama nivel 1](https://img.shields.io/badge/Ollama-nivel_1_local-FFA116?style=for-the-badge)
 ![NVIDIA nivel 2](https://img.shields.io/badge/NVIDIA-nivel_2_opcional-76B900?style=for-the-badge&logo=nvidia&logoColor=white)
 
-[Informe](INFORME.md) · [Decisiones](docs/DECISIONES.md) · [Mediciones](docs/MEDICIONES.md) · [Límites](docs/LIMITES.md)
+[Informe](INFORME.md) · [Decisiones](docs/DECISIONES.md) · [Mediciones](docs/MEDICIONES.md) · [Límites](docs/LIMITES.md) · [Seguridad](docs/SEGURIDAD.md)
 
 Trabajo práctico de la Academia Novit 2026 · Desarrollo de Agentes IA y Software Agéntico
 
