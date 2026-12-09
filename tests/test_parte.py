@@ -247,10 +247,55 @@ class TestEventosParte(unittest.TestCase):
             self.assertEqual(evento.ts, nota().ts)
 
     def test_ids_estables(self):
-        items = extraer_items("La dos está en mil seiscientos diez libras de descarga.")
+        items = extraer_items("La dos estǭ en mil seiscientos diez libras de descarga.")
         primera = [evento.id for evento in eventos_parte(nota(), items)]
         segunda = [evento.id for evento in eventos_parte(nota(), items)]
         self.assertEqual(primera, segunda)
+
+    def test_goteo_empacadura_mal_escrita(self):
+        items = extraer_items("La dos gotea por la empacadura, le saqué foto.")
+        goteos = [i for i in items if i.variable == "goteo_empaquetadura"]
+        self.assertEqual(len(goteos), 1)
+        self.assertEqual(goteos[0].tag, "B-102")
+        self.assertEqual(goteos[0].observacion, "goteo por empaquetadura")
+
+    def test_goteo_prensaestopa(self):
+        items = extraer_items("La dos sigue goteando por el prensaestopa.")
+        goteos = [i for i in items if i.variable == "goteo_empaquetadura"]
+        self.assertEqual(len(goteos), 1)
+        self.assertEqual(goteos[0].tag, "B-102")
+
+    def test_goteo_prensa_estopa_separado(self):
+        items = extraer_items("La dos sigue goteando por el prensa estopa.")
+        goteos = [i for i in items if i.variable == "goteo_empaquetadura"]
+        self.assertEqual(len(goteos), 1)
+        self.assertEqual(goteos[0].tag, "B-102")
+
+    def test_chorrea_empaquetadura_regresion(self):
+        items = extraer_items("La del medio chorrea por la empaquetadura, le saqué foto.")
+        goteos = [i for i in items if i.variable == "goteo_empaquetadura"]
+        self.assertEqual(len(goteos), 1)
+        self.assertEqual(goteos[0].observacion, "perdida importante por empaquetadura")
+
+    def test_pierde_por_empaquetadura(self):
+        items = extraer_items("La tres pierde por la empaquetadura.")
+        goteos = [i for i in items if i.variable == "goteo_empaquetadura"]
+        self.assertEqual(len(goteos), 1)
+        self.assertEqual(goteos[0].observacion, "goteo por empaquetadura")
+
+    def test_perdida_por_empaquetadura(self):
+        items = extraer_items("La tres tiene pérdida por la empaquetadura.")
+        goteos = [i for i in items if i.variable == "goteo_empaquetadura"]
+        self.assertEqual(len(goteos), 1)
+
+    def test_notas_libres_sin_goteo_no_generan_goteo_empaquetadura(self):
+        textos = [
+            "El filtro B me dio uno de diferencial.",
+            "El filtro A me dio uno con dos de diferencial. La del fondo está parada, en reserva. El pulmón está en cinco metros.",
+        ]
+        for texto in textos:
+            items = extraer_items(texto)
+            self.assertFalse(any(i.variable == "goteo_empaquetadura" for i in items), texto)
 
 
 if __name__ == "__main__":

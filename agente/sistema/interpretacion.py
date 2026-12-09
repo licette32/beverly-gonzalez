@@ -89,7 +89,7 @@ def _variable_en(texto: str, tag: str | None, unidad: str | None) -> str | None:
         return "presion_descarga_local"
     if any(palabra in texto for palabra in ("grados", "rodamiento", "pistola", "temperatura")):
         return "temperatura_rodamiento_ir"
-    if any(palabra in texto for palabra in ("gotea", "goteando", "empaquetadura")):
+    if re.search(r"\b(empaquetad\w*|prensa\s*estopa\w*|empacadura|gote\w*|chorre\w*|pierd\w*|perdid\w*)\b", texto):
         return "goteo_empaquetadura"
     if any(palabra in texto for palabra in ("aceite", "visor")):
         return "nivel_aceite_visor"

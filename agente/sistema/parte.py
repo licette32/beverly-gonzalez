@@ -321,14 +321,12 @@ def _items_oracion(
                 ItemParte(tag, "temperatura_rodamiento_ir", numero_[2], "degC", observacion)
             )
 
-    if "empaquetadura" in oracion and re.search(
-        r"\b(gotea|goteando|pierde|perdida|chorrea)\b", oracion
-    ):
-        coincidencia = re.search(
-            r"\b(gotea|goteando|pierde|perdida|chorrea)\b", oracion
-        )
+    sello = re.search(r"\b(empaquetad\w*|prensa\s*estopa\w*|empacadura)\b", oracion)
+    verbo = re.search(r"\b(gote\w*|chorre\w*|pierd\w*|perdid\w*)\b", oracion)
+    if sello and verbo:
+        coincidencia = verbo
         tag = _tag_en(coincidencia.start(), menciones, heredado)
-        fuerte = "chorrea" in oracion or "pierde bastante" in oracion
+        fuerte = bool(re.search(r"\bchorre\w*\b", oracion)) or "pierde bastante" in oracion or "perdida importante" in oracion or "pérdida importante" in oracion
         observacion = (
             "perdida importante por empaquetadura"
             if fuerte
