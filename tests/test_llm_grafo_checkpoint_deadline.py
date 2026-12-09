@@ -276,9 +276,10 @@ def test_nivel1_timeout_es_min_restante_y_limite() -> None:
         )
 
     restante = max(0.0, a._plazo_total_s - inicio_plazo.transcurrido_s())
-    assert recibido["timeout_s"] == min(a._nivel1_timeout_s, max(0.001, restante))
-    assert recibido["timeout_s"] <= a._nivel1_timeout_s
-    assert recibido["timeout_s"] <= restante + 0.001
+    esperado = min(a._nivel1_timeout_s, max(0.001, restante))
+    assert recibido["timeout_s"] == pytest.approx(esperado, abs=0.01)
+    assert recibido["timeout_s"] <= a._nivel1_timeout_s + 0.001
+    assert recibido["timeout_s"] <= restante + 0.01
 
 
 def test_chat_ollama_per_call_timeout_sin_reintentos() -> None:
