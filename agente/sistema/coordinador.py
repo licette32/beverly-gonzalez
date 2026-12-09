@@ -37,6 +37,7 @@ from .eventos import eventos_parte
 from .fotos import AnalisisFoto, ColaFotosPersistida, Foto, asociar_fotos
 from .heartbeat import ColaPendientes
 from .interpretacion import interpretar
+from .limites import avisar_limites, limitar_items, limitar_respuesta
 from .mqtt import ClienteMQTT
 from .ordenes import (
     RegistroOrdenesMemoria,
@@ -70,6 +71,8 @@ class CoordinadorPartes:
         almacen_anomalias: AlmacenAnomalias | None = None,
         encolar_orden: Callable[[EventoSistema, EvidenciaEquipo, bool], None]
         | None = None,
+        encolar_orden_sin_llm: Callable[[EventoSistema, EvidenciaEquipo, bool], None]
+        | None = None,
         pendientes: ColaPendientes | None = None,
         registro: RegistroDecisiones | None = None,
         analizador_vision: AnalizadorVision | None = None,
@@ -85,6 +88,7 @@ class CoordinadorPartes:
             almacen_anomalias if almacen_anomalias is not None else AlmacenAnomalias()
         )
         self._encolar_orden = encolar_orden
+        self._encolar_orden_sin_llm = encolar_orden_sin_llm
         self._pendientes = pendientes
         self._registro = registro
         self._analizador_vision = (
@@ -156,7 +160,11 @@ class CoordinadorPartes:
         )
 
     def _publicar_eventos_parte(
-        self, nota: NotaRecorrida, items: list[ItemParte]
+        self,
+        nota: NotaRecorrida,
+        items: list[ItemParte],
+        *,
+        permitir_llm: bool = True,
     ) -> None:
         for item in items:
             self._almacen_anomalias.registrar(anomalia_desde_item(item, nota.ts))
@@ -173,12 +181,46 @@ class CoordinadorPartes:
                     payload=evento.model_dump(mode="json"),
                 )
             if evento.tipo is TipoEvento.escalado:
-                self._encolar_evento_parte(evento, items, nota)
+                self._encolar_evento_parte(
+                    evento, items, nota, permitir_llm=permitir_llm
+                )
 
-    def _encolar_evento_parte(
+    def _encolar_orden_determinista(
         self, evento: EventoSistema, items: list[ItemParte], nota: NotaRecorrida
     ) -> None:
+        evidencia = EvidenciaEquipo(
+            equipo=evento.equipo or "",
+            desde=nota.ts - timedelta(minutes=SENSORES_ANOMALIA_VENTANA_MIN),
+            hasta=nota.ts,
+            anomalias=self._almacen_anomalias.recientes(
+                nota.ts - timedelta(minutes=SENSORES_ANOMALIA_VENTANA_MIN),
+                nota.ts,
+                equipos_relacionados(evento.equipo or ""),
+            ),
+            partes=tuple(
+                item
+                for item in items
+                if item.tag in equipos_relacionados(evento.equipo or "")
+            ),
+        )
+        fotos_pendientes = self._fotos_pendientes(nota, (), ())
+        if self._encolar_orden_sin_llm is not None:
+            self._encolar_orden_sin_llm(evento, evidencia, fotos_pendientes)
+        elif self._encolar_orden is not None:
+            self._encolar_orden(evento, evidencia, fotos_pendientes)
+
+    def _encolar_evento_parte(
+        self,
+        evento: EventoSistema,
+        items: list[ItemParte],
+        nota: NotaRecorrida,
+        *,
+        permitir_llm: bool = True,
+    ) -> None:
         if self._encolar_orden is None:
+            return
+        if not permitir_llm:
+            self._encolar_orden_determinista(evento, items, nota)
             return
         equipo = evento.equipo or ""
         relacionados = equipos_relacionados(equipo)
@@ -222,11 +264,13 @@ class CoordinadorPartes:
         texto: str,
         detecciones: list[Deteccion],
         fotos: tuple[Foto, ...] = (),
+        *,
+        permitir_llm: bool = True,
     ) -> None:
         if detecciones:
             self._procesar_seguridad(nota, texto, detecciones, fotos)
             return
-        self._procesar_parte(nota, texto, fotos)
+        self._procesar_parte(nota, texto, fotos, permitir_llm=permitir_llm)
 
     def _analizar_fotos(
         self,
@@ -248,6 +292,19 @@ class CoordinadorPartes:
                     AnalisisFoto(foto=foto.url, pendiente=True, evidencia="análisis pendiente")
                 )
         return analisis
+
+    def _limitar_items(
+        self, nota: NotaRecorrida, items: list[ItemParte]
+    ) -> list[ItemParte]:
+        limitados, limites = limitar_items(items)
+        avisar_limites(
+            self._cliente.publicar,
+            self._registro,
+            nota_id=nota.id,
+            limites=limites,
+            ts=nota.ts,
+        )
+        return limitados
 
     def _fotos_pendientes(
         self,
@@ -326,7 +383,9 @@ class CoordinadorPartes:
         pendiente = self._fotos_pendientes(nota, fotos, analisis)
         self._marcar_fotos(nota, pendiente)
 
-        items = asociar_fotos(items_base, fotos, analisis)
+        items = self._limitar_items(
+            nota, asociar_fotos(items_base, fotos, analisis)
+        )
         mensaje = borrador(
             nota,
             items,
@@ -471,19 +530,26 @@ class CoordinadorPartes:
         self._publicar_orden_revision_foto(nota, texto)
 
     def _procesar_parte(
-        self, nota: NotaRecorrida, texto: str, fotos: tuple[Foto, ...] = ()
+        self,
+        nota: NotaRecorrida,
+        texto: str,
+        fotos: tuple[Foto, ...] = (),
+        *,
+        permitir_llm: bool = True,
     ) -> None:
         items_base = extraer_items(texto, self._catalogo.unidades_manometro())
         analisis = self._analizar_fotos(nota, fotos, items_base, texto)
         pendiente = self._fotos_pendientes(nota, fotos, analisis)
         self._marcar_fotos(nota, pendiente)
-        items = asociar_fotos(items_base, fotos, analisis)
+        items = self._limitar_items(
+            nota, asociar_fotos(items_base, fotos, analisis)
+        )
         ambiguedades = detectar(items, texto, self._catalogo)
         if ambiguedades:
             self._publicar_pregunta(nota, texto, items, ambiguedades, 0, 1)
             return
 
-        self._publicar_eventos_parte(nota, items)
+        self._publicar_eventos_parte(nota, items, permitir_llm=permitir_llm)
         mensaje = borrador(nota, items, 0)
         estado = EstadoNota(
             nota_id=nota.id,
@@ -656,10 +722,25 @@ class CoordinadorPartes:
                 self._cola.task_done()
 
     def _procesar_respuesta(self, respuesta: RespuestaOperador) -> None:
+        respuesta, limites = limitar_respuesta(respuesta)
         estado = self._repositorio.obtener_por_mensaje(respuesta.mensaje_id)
         if estado is None:
             log.warning("respuesta a mensaje desconocido %s", respuesta.mensaje_id)
+            avisar_limites(
+                self._cliente.publicar,
+                self._registro,
+                nota_id=respuesta.id,
+                limites=limites,
+                ts=respuesta.ts,
+            )
             return
+        avisar_limites(
+            self._cliente.publicar,
+            self._registro,
+            nota_id=estado.nota_id,
+            limites=limites,
+            ts=respuesta.ts,
+        )
         self._repositorio.guardar_respuesta(respuesta)
         log.info(
             "nota %s respuesta a %s: %s",
@@ -679,7 +760,7 @@ class CoordinadorPartes:
             if resultado.tipo != "correccion":
                 return
             self._cancelar_timeout(respuesta.mensaje_id)
-            estado.items = resultado.items
+            estado.items = self._limitar_items(estado.nota, resultado.items)
             ambiguedades = detectar(estado.items, estado.texto, self._catalogo)
             if ambiguedades:
                 secuencia = 1
@@ -714,7 +795,7 @@ class CoordinadorPartes:
                 Topicos.TABLET, mensaje_corte(estado.nota, "correcciones")
             )
             return
-        estado.items = resultado.items
+        estado.items = self._limitar_items(estado.nota, resultado.items)
         estado.intento += 1
         mensaje = borrador(estado.nota, estado.items, estado.intento)
         estado.mensaje = mensaje

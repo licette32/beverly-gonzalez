@@ -4,11 +4,19 @@ import logging
 import queue
 import threading
 import time
+import uuid
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
-from planta_contrato import EventoSistema, NotaRecorrida, OrdenSistema, Topicos
+from planta_contrato import (
+    EventoSistema,
+    MensajeTablet,
+    NotaRecorrida,
+    OrdenSistema,
+    Topicos,
+)
 
 from . import tools
 from .causas import EvidenciaEquipo
@@ -41,6 +49,7 @@ class TrabajoOrden:
     evento: EventoSistema
     evidencia: EvidenciaEquipo
     fotos_pendientes_de_analisis: bool = False
+    sin_llm: bool = False
 
 
 def _historial_por_equipo(
@@ -108,8 +117,30 @@ class WorkerOrdenes(threading.Thread):
         evidencia: EvidenciaEquipo,
         fotos_pendientes_de_analisis: bool = False,
     ) -> None:
+        self._encolar(evento, evidencia, fotos_pendientes_de_analisis, False)
+
+    def encolar_sin_llm(
+        self,
+        evento: EventoSistema,
+        evidencia: EvidenciaEquipo,
+        fotos_pendientes_de_analisis: bool = False,
+    ) -> None:
+        self._encolar(evento, evidencia, fotos_pendientes_de_analisis, True)
+
+    def _encolar(
+        self,
+        evento: EventoSistema,
+        evidencia: EvidenciaEquipo,
+        fotos_pendientes_de_analisis: bool,
+        sin_llm: bool,
+    ) -> None:
         self._cola.put_nowait(
-            TrabajoOrden(evento, evidencia, fotos_pendientes_de_analisis)
+            TrabajoOrden(
+                evento,
+                evidencia,
+                fotos_pendientes_de_analisis,
+                sin_llm,
+            )
         )
 
     def detener(self) -> None:
@@ -182,6 +213,29 @@ class WorkerOrdenes(threading.Thread):
         except Exception:
             log.exception("no se pudo avisar el corte %s a la tablet", motivo)
 
+    def _avisar_tablet(self, trabajo: TrabajoOrden, texto: str) -> None:
+        evento = trabajo.evento
+        nota_id = evento.nota_ids[0] if evento.nota_ids else evento.id
+        try:
+            self._publicador(
+                Topicos.TABLET,
+                MensajeTablet(
+                    id=str(
+                        uuid.uuid5(
+                            uuid.NAMESPACE_URL,
+                            f"pia3:cuota:{evento.id}:{texto}",
+                        )
+                    ),
+                    ts=datetime.now(timezone.utc),
+                    nota_ids=[nota_id],
+                    texto=texto,
+                    pantalla=None,
+                    espera_respuesta=False,
+                ),
+            )
+        except Exception:
+            log.exception("no se pudo avisar un mensaje a la tablet")
+
     def _historial(self, equipo: str, correlation_id: str) -> Sequence[Any]:
         try:
             if self._historial_fn is not None:
@@ -202,8 +256,13 @@ class WorkerOrdenes(threading.Thread):
         opciones: dict[str, Any] = {}
         if self._registro is not None:
             opciones["registro"] = self._registro
-        if self._analizador is not None:
+        if self._analizador is not None and not trabajo.sin_llm:
             opciones["analizador"] = self._analizador
+        else:
+            opciones["analizador"] = None
+        opciones["notificar_tablet"] = lambda detalle: self._avisar_tablet(
+            trabajo, detalle
+        )
         resultado = self._procesar(
             evento,
             trabajo.evidencia,

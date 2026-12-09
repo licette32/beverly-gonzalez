@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import Future, TimeoutError as FuturesTimeoutError
 from typing import Any, TypedDict
 
-from .config import GRAFO_CHECKPOINT, POSTGRES_DSN
+from .config import CUOTA_TOTAL, GRAFO_CHECKPOINT, POSTGRES_DSN
 from .control_flujo import ControlProceso
 from .llm import (
     LLM_OCUPADO,
@@ -27,7 +27,7 @@ from .llm import (
 from .repositorio_decisiones import RegistroDecisiones, registrar_directo
 from .router import Presupuesto, nivel_de_consulta, texto_libre_sin_resolver
 
-GRAFO_RECURSION_LIMIT = 12
+GRAFO_RECURSION_LIMIT = max(1, CUOTA_TOTAL)
 
 log = logging.getLogger(__name__)
 
@@ -235,8 +235,29 @@ def _router_inicial(analizador: AnalizadorLLM, state: EstadoAnalisis) -> EstadoA
     if analizador._circuito_abierto():
         _registrar(analizador, estado, PASO_ANALISIS_LLM, "circuito_abierto", {}, modelo="reglas")
         return {**estado, "nivel_inicial": nivel, "resultado": None, "siguiente": "fallback"}
-    if analizador._max_llamadas_por_evento <= 0 or not analizador._hora_ok(analizador._max_tokens_por_llamada):
-        _registrar(analizador, estado, PASO_ANALISIS_LLM, "sin_presupuesto", {}, modelo="reglas")
+    motivo_cuota = ""
+    if analizador._max_llamadas_por_evento <= 0:
+        motivo_cuota = "llm_calls_evento"
+    elif not analizador._hora_ok(analizador._max_tokens_por_llamada):
+        motivo_cuota = analizador._motivo_cuota or "llm_presupuesto"
+    if motivo_cuota:
+        _registrar(
+            analizador,
+            estado,
+            PASO_ANALISIS_LLM,
+            "sin_presupuesto",
+            {"motivo": motivo_cuota},
+            modelo="control",
+        )
+        notificar = state.get("notificar_tablet")
+        if notificar is not None:
+            try:
+                notificar(
+                    f"Cuota opcional agotada: {motivo_cuota}. "
+                    "El parte, la alerta y la orden siguen; se omite el análisis LLM."
+                )
+            except Exception:
+                pass
         return {**estado, "nivel_inicial": nivel, "resultado": None, "siguiente": "fallback"}
 
     mensajes = _recortar_mensajes(
@@ -532,15 +553,30 @@ def analizar_grafo(
     except Exception as exc:
         futuro.cancel()
         analizador._registrar_fallo()
+        es_recursion = type(exc).__name__ == "GraphRecursionError"
+        resultado = "sin_presupuesto" if es_recursion else "error"
+        argumentos = {
+            "grafo": True,
+            "detalle": type(exc).__name__,
+            "modelo_recibio_texto": bool(modelo_llamadas),
+            "prompt_sha256": modelo_llamadas[-1] if modelo_llamadas else None,
+        }
+        if es_recursion:
+            argumentos["motivo"] = "CUOTA_TOTAL"
+            argumentos["maximo"] = GRAFO_RECURSION_LIMIT
         _registrar(
-            analizador, estado, PASO_ANALISIS_LLM, "error",
-            {
-                "grafo": True, "detalle": type(exc).__name__,
-                "modelo_recibio_texto": bool(modelo_llamadas),
-                "prompt_sha256": modelo_llamadas[-1] if modelo_llamadas else None,
-            },
-            modelo=analizador._modelo,
+            analizador, estado, PASO_ANALISIS_LLM, resultado,
+            argumentos,
+            modelo="control" if es_recursion else analizador._modelo,
         )
+        if es_recursion and notificar_tablet is not None:
+            try:
+                notificar_tablet(
+                    "Cuota opcional agotada: CUOTA_TOTAL. "
+                    "El parte, la alerta y la orden siguen; se omite el análisis LLM."
+                )
+            except Exception:
+                pass
         return None
     if isinstance(salida, Mapping):
         resultado = salida.get("resultado")

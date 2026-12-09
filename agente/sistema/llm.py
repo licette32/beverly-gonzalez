@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from . import alcance
 from .config import (
     AGENTE_GRAFO,
+    ESCENARIO_NOMBRE,
     LANGCHAIN_HABILITADO,
     LLM_API_KEY,
     LLM_BASE_URL,
@@ -39,8 +40,10 @@ from .config import (
     LLM_COSTO_USD_POR_MTOK_SALIDA,
     LLM_HABILITADO,
     LLM_MAX_LLAMADAS_POR_EVENTO,
+    LLM_MAX_LLAMADAS_POR_ESCENARIO_HORA,
     LLM_MAX_LLAMADAS_POR_HORA,
     LLM_MAX_TOKENS_POR_EVENTO,
+    LLM_MAX_TOKENS_POR_ESCENARIO_HORA,
     LLM_MAX_TOKENS_POR_HORA,
     LLM_MAX_TOKENS_POR_LLAMADA,
     LLM_MODELO,
@@ -563,6 +566,9 @@ class AnalizadorLLM:
         max_tokens_por_evento: int = LLM_MAX_TOKENS_POR_EVENTO,
         max_llamadas_por_hora: int = LLM_MAX_LLAMADAS_POR_HORA,
         max_tokens_por_hora: int = LLM_MAX_TOKENS_POR_HORA,
+        max_llamadas_por_escenario_hora: int = LLM_MAX_LLAMADAS_POR_ESCENARIO_HORA,
+        max_tokens_por_escenario_hora: int = LLM_MAX_TOKENS_POR_ESCENARIO_HORA,
+        escenario: str = ESCENARIO_NOMBRE,
         plazo_total_s: float = LLM_PLAZO_TOTAL_S,
         circuito_fallos: int = LLM_CIRCUITO_FALLOS,
         circuito_reinicio_s: float = LLM_CIRCUITO_REINICIO_S,
@@ -640,6 +646,11 @@ class AnalizadorLLM:
         self._max_tokens_por_evento = max(0, int(max_tokens_por_evento))
         self._max_llamadas_por_hora = max(0, int(max_llamadas_por_hora))
         self._max_tokens_por_hora = max(0, int(max_tokens_por_hora))
+        self._max_llamadas_por_escenario_hora = max(
+            0, int(max_llamadas_por_escenario_hora)
+        )
+        self._max_tokens_por_escenario_hora = max(0, int(max_tokens_por_escenario_hora))
+        self._escenario = escenario or "sin-escenario"
         self._plazo_total_s = max(0.0, float(plazo_total_s))
         self._circuito_fallos = max(1, int(circuito_fallos))
         self._circuito_reinicio_s = max(0.0, float(circuito_reinicio_s))
@@ -653,6 +664,9 @@ class AnalizadorLLM:
         self._circuito_abierto_hasta = 0.0
         self._hora_llamadas: list[float] = []
         self._hora_tokens: list[tuple[float, int]] = []
+        self._hora_llamadas_escenario: list[tuple[float, str]] = []
+        self._hora_tokens_escenario: list[tuple[float, str, int]] = []
+        self._motivo_cuota = ""
         self._llm_listo = True
         self._llm_precalentando_registrado = False
 
@@ -688,21 +702,47 @@ class AnalizadorLLM:
         self._circuito_abierto_hasta = 0.0
 
     def _hora_ok(self, tokens_estimados: int) -> bool:
+        self._motivo_cuota = ""
         ahora = time.monotonic()
         corte = ahora - 3600.0
+        escenario = self._escenario
         self._hora_llamadas = [t for t in self._hora_llamadas if t >= corte]
         self._hora_tokens = [(t, n) for t, n in self._hora_tokens if t >= corte]
+        self._hora_llamadas_escenario = [
+            (t, e) for t, e in self._hora_llamadas_escenario if t >= corte
+        ]
+        self._hora_tokens_escenario = [
+            (t, e, n) for t, e, n in self._hora_tokens_escenario if t >= corte
+        ]
         if len(self._hora_llamadas) >= self._max_llamadas_por_hora:
+            self._motivo_cuota = "llm_calls_hora"
             return False
         if sum(n for _, n in self._hora_tokens) + tokens_estimados > self._max_tokens_por_hora:
+            self._motivo_cuota = "llm_tokens_hora"
+            return False
+        llamadas_escenario = [
+            t for t, e in self._hora_llamadas_escenario if e == escenario
+        ]
+        if len(llamadas_escenario) >= self._max_llamadas_por_escenario_hora:
+            self._motivo_cuota = "llm_calls_escenario_hora"
+            return False
+        tokens_escenario = sum(
+            n for _, e, n in self._hora_tokens_escenario if e == escenario
+        )
+        if tokens_escenario + tokens_estimados > self._max_tokens_por_escenario_hora:
+            self._motivo_cuota = "llm_tokens_escenario_hora"
             return False
         return True
 
     def _hora_registrar(self, tokens: int | None) -> None:
         ahora = time.monotonic()
+        escenario = self._escenario
         self._hora_llamadas.append(ahora)
+        self._hora_llamadas_escenario.append((ahora, escenario))
         if tokens is not None:
-            self._hora_tokens.append((ahora, max(0, tokens)))
+            n = max(0, tokens)
+            self._hora_tokens.append((ahora, n))
+            self._hora_tokens_escenario.append((ahora, escenario, n))
 
     def _max_tokens_prompt(self) -> int:
         """Tokens de contexto disponibles para el prompt (sin la salida)."""
@@ -937,8 +977,26 @@ class AnalizadorLLM:
         if self._circuito_abierto():
             registrar(PASO_ANALISIS_LLM, "circuito_abierto", {}, modelo="reglas")
             return None
-        if self._max_llamadas_por_evento <= 0 or not self._hora_ok(self._max_tokens_por_llamada):
-            registrar(PASO_ANALISIS_LLM, "sin_presupuesto", {}, modelo="reglas")
+        motivo_cuota = ""
+        if self._max_llamadas_por_evento <= 0:
+            motivo_cuota = "llm_calls_evento"
+        elif not self._hora_ok(self._max_tokens_por_llamada):
+            motivo_cuota = self._motivo_cuota or "llm_presupuesto"
+        if motivo_cuota:
+            registrar(
+                PASO_ANALISIS_LLM,
+                "sin_presupuesto",
+                {"motivo": motivo_cuota},
+                modelo="control",
+            )
+            if notificar_tablet is not None:
+                try:
+                    notificar_tablet(
+                        f"Cuota opcional agotada: {motivo_cuota}. "
+                        "El parte, la alerta y la orden siguen; se omite el análisis LLM."
+                    )
+                except Exception:
+                    log.exception("no se pudo avisar a la tablet")
             return None
 
         mensajes = construir_mensajes(evento, evidencia, antecedentes, causas)

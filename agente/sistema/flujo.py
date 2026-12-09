@@ -203,11 +203,28 @@ def procesar(
         herramienta: str | None = None,
         argumentos: Mapping[str, Any] | None = None,
     ) -> bool:
+        def avisar(motivo: str) -> None:
+            if notificar_tablet is None:
+                return
+            try:
+                notificar_tablet(
+                    f"Cuota opcional agotada: {motivo}. "
+                    "El parte, la alerta y la orden siguen; se omite el análisis LLM."
+                )
+            except Exception:
+                pass
+
         if control.verificar(etapa):
+            avisar(control.motivo_control or "LIMITE_TIEMPO")
             return True
         if paso is not None:
-            control.detectar_loop(paso, herramienta, argumentos)
-        return control.motivo_control is not None
+            if control.detectar_loop(paso, herramienta, argumentos):
+                avisar("LOOP_DETECTADO")
+                return True
+        if control.motivo_control is not None:
+            avisar(control.motivo_control)
+            return True
+        return False
 
     def buscar(texto: str):
         return registrar_herramienta(
@@ -332,6 +349,14 @@ def procesar(
     if _corte("construir_orden"):
         return _sin_orden_por_control(causas)
     pedidos = _repuestos_de_tarea(tareas, no_estandar, tarea, equipo)
+    if control.verificar_fanout("repuestos", len(pedidos)) and notificar_tablet is not None:
+        try:
+            notificar_tablet(
+                "Cuota opcional agotada: CUOTA_FANOUT. "
+                "El parte, la alerta y la orden siguen; se omite el análisis LLM."
+            )
+        except Exception:
+            pass
     orden = medir_y_registrar(
         registro,
         correlation_id,

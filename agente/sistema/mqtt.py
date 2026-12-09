@@ -16,6 +16,13 @@ from planta_contrato import (
 )
 from pydantic import BaseModel, ValidationError
 
+from .config import MQTT_MAX_PAYLOAD_BYTES
+from .repositorio_decisiones import (
+    MODELO_CONTROL,
+    RegistroDecisiones,
+    registrar_directo,
+)
+
 log = logging.getLogger(__name__)
 
 MODELOS = {
@@ -27,9 +34,20 @@ MODELOS = {
 
 
 class ClienteMQTT:
-    def __init__(self, host: str, port: int, sistema: str):
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        sistema: str,
+        *,
+        max_payload_bytes: int = MQTT_MAX_PAYLOAD_BYTES,
+        registro: RegistroDecisiones | None = None,
+    ):
         self._host = host
         self._port = port
+        self._max_payload_bytes = max_payload_bytes
+        self._registro = registro
+        self.descartes_payload = 0
         self._client = mqtt.Client(
             CallbackAPIVersion.VERSION2,
             client_id=f"{sistema}-{uuid.uuid4().hex[:8]}",
@@ -76,6 +94,26 @@ class ClienteMQTT:
         log.info("conexión MQTT establecida")
 
     def _on_message(self, client, userdata, msg) -> None:
+        if len(msg.payload) > self._max_payload_bytes:
+            self.descartes_payload += 1
+            log.warning(
+                "payload descartado en %s: %s bytes > %s",
+                msg.topic,
+                len(msg.payload),
+                self._max_payload_bytes,
+            )
+            registrar_directo(
+                self._registro,
+                correlation_id=f"mqtt:{msg.topic}",
+                paso="limite_payload",
+                modelo=MODELO_CONTROL,
+                argumentos={
+                    "topico": msg.topic,
+                    "bytes": len(msg.payload),
+                    "maximo": self._max_payload_bytes,
+                },
+            )
+            return
         if msg.topic.startswith("planta/sensores/"):
             modelo = LecturaSensor
         else:

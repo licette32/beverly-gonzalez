@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import io
 import logging
 import tempfile
 import threading
@@ -7,31 +8,106 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import wave
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from concurrent.futures import TimeoutError as FuturoTimeout
 from pathlib import Path
 from typing import Any
 
-from .config import AUDIO_INTENTOS, AUDIO_TIMEOUT_S, PLANTA_BASE_URL
+from .config import (
+    AUDIO_INTENTOS,
+    AUDIO_MAX_BYTES,
+    AUDIO_MAX_DURACION_S,
+    AUDIO_TIMEOUT_S,
+    PLANTA_BASE_URL,
+    URL_MAX,
+)
+from .limites import Limite, leer_limitado
 
 log = logging.getLogger(__name__)
 
 
-def descargar_audio(nota_id: str, audio_url: str) -> Path:
+def _normalizar_wav(
+    datos: bytes,
+    max_duracion_s: float,
+    al_limitar: Callable[[Limite], None] | None,
+) -> Path:
+    if not (datos.startswith(b"RIFF") and datos[8:12] == b"WAVE"):
+        archivo = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")
+        with archivo:
+            archivo.write(datos)
+        return Path(archivo.name)
+    try:
+        with wave.open(io.BytesIO(datos), "rb") as origen:
+            canales = origen.getnchannels()
+            ancho = origen.getsampwidth()
+            frecuencia = origen.getframerate()
+            if frecuencia <= 0:
+                raise ValueError("frecuencia inválida")
+            total_frames = origen.getnframes()
+            duracion = total_frames / frecuencia
+            frames_a_leer = total_frames
+            if duracion > max_duracion_s:
+                frames_a_leer = max(0, int(max_duracion_s * frecuencia))
+                if al_limitar is not None:
+                    al_limitar(
+                        Limite(
+                            "audio_duracion",
+                            f"{duracion:.3f}>{max_duracion_s:.3f}",
+                            {
+                                "duracion_s": round(duracion, 3),
+                                "maximo_s": max_duracion_s,
+                            },
+                        )
+                    )
+            frames = origen.readframes(frames_a_leer)
+    except (EOFError, ValueError, wave.Error) as exc:
+        raise RuntimeError("el audio no es un WAV válido") from exc
+
+    archivo = tempfile.NamedTemporaryFile(delete=False, suffix=".wav")
+    archivo.close()
+    try:
+        with wave.open(archivo.name, "wb") as destino:
+            destino.setnchannels(canales)
+            destino.setsampwidth(ancho)
+            destino.setframerate(frecuencia)
+            destino.writeframes(frames)
+    except (OSError, wave.Error):
+        Path(archivo.name).unlink(missing_ok=True)
+        raise
+    return Path(archivo.name)
+
+
+def descargar_audio(
+    nota_id: str,
+    audio_url: str,
+    *,
+    max_bytes: int = AUDIO_MAX_BYTES,
+    max_duracion_s: float = AUDIO_MAX_DURACION_S,
+    al_limitar: Callable[[Limite], None] | None = None,
+) -> Path:
+    if len(audio_url) > URL_MAX:
+        if al_limitar is not None:
+            al_limitar(Limite("url_audio", f"{len(audio_url)}>{URL_MAX}"))
+        raise RuntimeError(f"audio_url de la nota {nota_id} excede el límite")
     url = urllib.parse.urljoin(PLANTA_BASE_URL, audio_url)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     ultimo: Exception | None = None
     for intento in range(1, AUDIO_INTENTOS + 1):
         try:
             with opener.open(url, timeout=AUDIO_TIMEOUT_S) as respuesta:
-                datos = respuesta.read()
-            archivo = tempfile.NamedTemporaryFile(
-                prefix=f"{nota_id}-", suffix=".wav", delete=False
-            )
-            with archivo:
-                archivo.write(datos)
-            return Path(archivo.name)
+                datos, truncado = leer_limitado(respuesta, max_bytes)
+            if truncado:
+                if al_limitar is not None:
+                    al_limitar(
+                        Limite(
+                            "audio_bytes",
+                            f">{max_bytes}",
+                            {"maximo": max_bytes},
+                        )
+                    )
+            return _normalizar_wav(datos, max_duracion_s, al_limitar)
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             ultimo = exc
             log.warning(

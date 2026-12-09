@@ -29,9 +29,11 @@ class CatalogoPlanta:
         self,
         equipos: list[Equipo] | None = None,
         limites: dict[tuple[str, str], dict[str, float]] | None = None,
+        unidades: dict[tuple[str, str], str] | None = None,
     ) -> None:
         self.equipos = equipos or []
         self.limites = limites or {}
+        self.unidades = unidades or {}
 
     @classmethod
     def desde_datos(cls, datos: dict) -> CatalogoPlanta:
@@ -47,15 +49,19 @@ class CatalogoPlanta:
                 )
             )
         limites = {}
+        unidades = {}
         for sensor in datos.get("sensores", []):
+            clave = (sensor["tag"], sensor["variable"])
             valores = {
-                clave: float(sensor[clave])
-                for clave in ("alarma_alta", "alarma_baja")
-                if sensor.get(clave) is not None
+                nombre: float(sensor[nombre])
+                for nombre in ("alarma_alta", "alarma_baja")
+                if sensor.get(nombre) is not None
             }
             if valores:
-                limites[(sensor["tag"], sensor["variable"])] = valores
-        return cls(equipos, limites)
+                limites[clave] = valores
+            if sensor.get("unidad") is not None:
+                unidades[clave] = str(sensor["unidad"])
+        return cls(equipos, limites, unidades)
 
     def refrescar(self) -> None:
         url = urllib.parse.urljoin(PLANTA_BASE_URL, "/api/planta")
@@ -67,6 +73,8 @@ class CatalogoPlanta:
             self.equipos = nuevo.equipos
             self.limites.clear()
             self.limites.update(nuevo.limites)
+            self.unidades.clear()
+            self.unidades.update(nuevo.unidades)
             log.info("catálogo de planta cargado: %s equipos", len(self.equipos))
         except Exception as exc:
             log.warning("no se pudo cargar /api/planta: %s", exc)

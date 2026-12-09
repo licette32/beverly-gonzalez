@@ -3,13 +3,21 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
+import secrets
 import sys
 import time
 from typing import Any
 
 from planta_contrato import EstadoOrden
 
-from sistema.config import MQTT_HOST, MQTT_PORT, POSTGRES_DSN, SISTEMA
+from sistema.config import (
+    MQTT_HOST,
+    MQTT_PORT,
+    OPERADOR_MAX,
+    POSTGRES_DSN,
+    SISTEMA,
+)
 from sistema.control_flujo import ControlProceso
 from sistema.habilita import (
     ErrorHabilita,
@@ -52,6 +60,8 @@ ACCIONES = {
     "observar": Accion.observar,
 }
 
+COMANDOS_AUTH = {"aprobar", "rechazar", "cerrar", "certificar"}
+
 
 def _banderas_de_cierres(
     orden_id: str, repositorio_cierres: Any | None
@@ -84,6 +94,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m sistema.cli")
     comun = argparse.ArgumentParser(add_help=False)
     comun.add_argument("--por", help="nombre del operador")
+    comun.add_argument("--token", help="token de autorización")
     subcomandos = parser.add_subparsers(dest="comando", required=True)
 
     subcomandos.add_parser("aprobar", parents=[comun]).add_argument("orden_id")
@@ -132,17 +143,35 @@ def main(
         return 0
     if args.comando not in {"cierre", "habilita", "sugerencias"} and not args.por:
         parser.error("--por es obligatorio")
-    if args.comando == "observar" and not (
-        getattr(args, "motivo", None) or getattr(args, "desde_habilita", False)
-    ):
-        print("observar requiere --motivo o --desde-habilita", file=sys.stderr)
-        return 1
+    if args.comando not in {"cierre", "habilita", "sugerencias"} and len(
+        args.por or ""
+    ) > OPERADOR_MAX:
+        parser.error(f"--por no puede exceder {OPERADOR_MAX} caracteres")
     log.info(
         "cli comando=%s orden=%s por=%s",
         args.comando,
         args.orden_id,
         getattr(args, "por", None),
     )
+    token_esperado = os.environ.get("CLI_AUTH_TOKEN", "").strip()
+    auth_requerida = bool(token_esperado)
+    if args.comando in COMANDOS_AUTH:
+        if auth_requerida:
+            if not getattr(args, "token", None):
+                parser.error("--token es obligatorio porque CLI_AUTH_TOKEN está definido")
+            if not secrets.compare_digest(args.token, token_esperado):
+                print("token de autorización inválido", file=sys.stderr)
+                return 1
+        else:
+            log.warning(
+                "CLI_AUTH_TOKEN no definido; comando %s sin autenticación",
+                args.comando,
+            )
+    if args.comando == "observar" and not (
+        getattr(args, "motivo", None) or getattr(args, "desde_habilita", False)
+    ):
+        print("observar requiere --motivo o --desde-habilita", file=sys.stderr)
+        return 1
 
     if args.comando == "cierre":
         if repositorio_cierres is None:
@@ -317,6 +346,9 @@ def main(
 
         estado = publicada.estado if publicada is not None else nueva.estado
         argumentos: dict[str, object] = {"len_por": len(args.por)}
+        if auth_requerida and args.comando in COMANDOS_AUTH:
+            argumentos["operador"] = args.por
+            argumentos["autenticado"] = True
         if motivo is not None:
             argumentos["len_motivo"] = len(motivo)
         if habilita is not None:

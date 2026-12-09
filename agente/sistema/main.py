@@ -183,7 +183,6 @@ def main() -> None:
     )
 
     transcriptor = Transcriptor()
-    cliente = ClienteMQTT(MQTT_HOST, MQTT_PORT, SISTEMA)
     repositorio = crear_repositorio(POSTGRES_DSN)
     repositorio_ordenes = (
         RepositorioOrdenesPostgres(POSTGRES_DSN) if POSTGRES_DSN else None
@@ -193,6 +192,12 @@ def main() -> None:
     )
     registro_decisiones = (
         RepositorioDecisionesPostgres(POSTGRES_DSN) if POSTGRES_DSN else None
+    )
+    cliente = ClienteMQTT(
+        MQTT_HOST,
+        MQTT_PORT,
+        SISTEMA,
+        registro=registro_decisiones,
     )
     almacen_anomalias = AlmacenAnomalias()
     cola_fotos = ColaFotosPersistida(ruta=RUTA_COLA_FOTOS)
@@ -225,6 +230,7 @@ def main() -> None:
         timeout_s=VISION_TIMEOUT_S,
         enlace_ok=lambda: sonda_enlace.arriba,
         pendientes=cola_pendientes,
+        registro=registro_decisiones,
     )
     sugerencias = Sugerencias(ruta=RUTA_COLA_SALIDA)
     analizador = AnalizadorLLM(
@@ -267,6 +273,9 @@ def main() -> None:
         else None
     )
     encolar_orden = worker_ordenes.encolar if worker_ordenes is not None else None
+    encolar_orden_sin_llm = (
+        worker_ordenes.encolar_sin_llm if worker_ordenes is not None else None
+    )
     if worker_ordenes is None:
         logging.getLogger(__name__).warning(
             "sin repositorio de órdenes: no se generan órdenes automáticas"
@@ -284,6 +293,7 @@ def main() -> None:
         repositorio_ordenes=repositorio_ordenes,
         almacen_anomalias=almacen_anomalias,
         encolar_orden=encolar_orden,
+        encolar_orden_sin_llm=encolar_orden_sin_llm,
         pendientes=cola_pendientes,
         registro=registro_decisiones,
         analizador_vision=analizador_vision,
@@ -299,7 +309,12 @@ def main() -> None:
         llm_habilitado=LLM_HABILITADO,
         al_dano_estructural=coordinador.publicar_revision_foto_pendiente,
     )
-    worker = WorkerNotas(cliente, transcriptor, coordinador)
+    worker = WorkerNotas(
+        cliente,
+        transcriptor,
+        coordinador,
+        registro=registro_decisiones,
+    )
     ventana_sensores = VentanaSensores(
         SENSORES_HORIZONTE_HORAS, SENSORES_MAX_LECTURAS
     )
@@ -315,6 +330,8 @@ def main() -> None:
         almacen_anomalias=almacen_anomalias,
         encolar_orden=encolar_orden,
         pendientes=cola_pendientes,
+        unidades=catalogo.unidades,
+        registro=registro_decisiones,
     )
     cliente.al_recibir_nota = worker.encolar
     cliente.al_recibir_respuesta = coordinador.encolar_respuesta

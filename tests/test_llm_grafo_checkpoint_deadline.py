@@ -169,7 +169,7 @@ def test_analizar_grafo_pasa_thread_id_cuando_hay_checkpointer() -> None:
             causas=CAUSAS,
         )
     assert app.config_recibida is not None
-    assert app.config_recibida["recursion_limit"] == 12
+    assert app.config_recibida["recursion_limit"] == 32
     assert app.config_recibida["configurable"] == {"thread_id": "E-1"}
 
 

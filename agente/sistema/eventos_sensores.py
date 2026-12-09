@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import math
 import queue
 import threading
 import uuid
@@ -23,7 +24,13 @@ from .anomalias_recientes import (
 )
 from .catalogo import EstadoPlanta
 from .causas import EvidenciaEquipo
+from .config import ID_MAX
 from .heartbeat import ColaPendientes
+from .repositorio_decisiones import (
+    MODELO_CONTROL,
+    RegistroDecisiones,
+    registrar_directo,
+)
 from .sensores import VentanaSensores
 
 log = logging.getLogger(__name__)
@@ -192,6 +199,8 @@ class WorkerSensores(threading.Thread):
         encolar_orden: Callable[[EventoSistema, EvidenciaEquipo, bool], None]
         | None = None,
         pendientes: ColaPendientes | None = None,
+        unidades: Mapping[tuple[str, str], str] | None = None,
+        registro: RegistroDecisiones | None = None,
     ) -> None:
         super().__init__(name="sensores", daemon=True)
         self._cliente = cliente
@@ -203,6 +212,8 @@ class WorkerSensores(threading.Thread):
         )
         self._encolar_orden = encolar_orden
         self._cola_pendientes = pendientes
+        self._unidades = unidades if unidades is not None else {}
+        self._registro = registro
         self._por_publicar: dict[tuple[str, str], EvidenciaEquipo] = {}
         self._detector = DetectorSensores(
             ventana, limites, parametros, al_anomalia=self._registrar_anomalia
@@ -212,7 +223,52 @@ class WorkerSensores(threading.Thread):
         self._pendientes: set[tuple[str, str]] = set()
         self._lock = threading.Lock()
 
+    def _descartar(self, lectura: LecturaSensor, motivo: str) -> None:
+        tag = lectura.tag[:ID_MAX]
+        variable = lectura.variable[:ID_MAX]
+        log.warning(
+            "lectura de sensor descartada tag=%s variable=%s motivo=%s",
+            tag,
+            variable,
+            motivo,
+        )
+        registrar_directo(
+            self._registro,
+            correlation_id=f"sensor:{tag}:{variable}",
+            paso="sensor_descartado",
+            modelo=MODELO_CONTROL,
+            argumentos={"motivo": motivo, "tag": tag, "variable": variable},
+        )
+
+    def _valida_lectura(self, lectura: LecturaSensor) -> bool:
+        clave = (lectura.tag, lectura.variable)
+        if not lectura.tag or len(lectura.tag) > ID_MAX:
+            self._descartar(lectura, "id_tag")
+            return False
+        if not lectura.variable or len(lectura.variable) > ID_MAX:
+            self._descartar(lectura, "id_variable")
+            return False
+        if not lectura.unidad or len(lectura.unidad) > ID_MAX:
+            self._descartar(lectura, "unidad")
+            return False
+        if lectura.valor is not None and not math.isfinite(lectura.valor):
+            self._descartar(lectura, "valor_no_finito")
+            return False
+        if lectura.ts.tzinfo is None or lectura.ts.utcoffset() is None:
+            self._descartar(lectura, "timestamp_sin_zona")
+            return False
+        if self._unidades and clave not in self._unidades:
+            self._descartar(lectura, "equipo_variable_desconocida")
+            return False
+        unidad_esperada = self._unidades.get(clave)
+        if unidad_esperada is not None and lectura.unidad != unidad_esperada:
+            self._descartar(lectura, "unidad_inconsistente")
+            return False
+        return True
+
     def encolar(self, lectura: LecturaSensor) -> None:
+        if not self._valida_lectura(lectura):
+            return
         self._ventana.registrar(lectura)
         clave = (lectura.tag, lectura.variable)
         with self._lock:

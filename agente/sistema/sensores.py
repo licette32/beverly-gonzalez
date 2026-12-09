@@ -1,4 +1,5 @@
 import logging
+import math
 import threading
 from collections import deque
 from datetime import timedelta
@@ -20,6 +21,11 @@ class VentanaSensores:
         self._ventanas: dict[tuple[str, str], deque[LecturaSensor]] = {}
 
     def registrar(self, lectura: LecturaSensor) -> None:
+        if lectura.valor is not None and not math.isfinite(lectura.valor):
+            log.warning(
+                "lectura no finita descartada en %s/%s", lectura.tag, lectura.variable
+            )
+            return
         clave = (lectura.tag, lectura.variable)
         with self._lock:
             ventana = self._ventanas.get(clave)

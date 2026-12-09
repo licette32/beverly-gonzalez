@@ -342,7 +342,7 @@ def test_recursion_limit_y_una_sola_future_externa() -> None:
     llamada = submit.call_args
     assert llamada.args[0].__name__ == "invoke"
     assert len(llamada.args) == 3
-    assert llamada.args[2] == {"recursion_limit": 12}
+    assert llamada.args[2] == {"recursion_limit": 32}
     assert llamada.kwargs == {}
 
 
