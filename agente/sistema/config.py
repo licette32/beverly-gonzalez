@@ -60,6 +60,13 @@ POSTGRES_DSN = os.getenv("POSTGRES_DSN", "")
 POSTGRES_REINTENTO_S = float(os.getenv("POSTGRES_REINTENTO_S", "2"))
 REGISTRO_DECISION_REINTENTOS = int(os.getenv("REGISTRO_DECISION_REINTENTOS", "3"))
 EMBEDDING_DIM = int(os.getenv("EMBEDDING_DIM", "4096"))
+EMBEDDINGS_PROVIDER = os.getenv(
+    "EMBEDDINGS_PROVIDER", os.getenv("EMBEDDING_PROVIDER", "hash")
+).strip().lower()
+EMBEDDINGS_MODEL = os.getenv(
+    "EMBEDDINGS_MODEL", os.getenv("EMBEDDING_MODEL", "bge-m3")
+)
+EMBEDDINGS_TIMEOUT_S = float(os.getenv("EMBEDDINGS_TIMEOUT_S", "30"))
 PG_TIMEOUT_S = float(os.getenv("PG_TIMEOUT_S", "5"))
 INDEXAR_PG_AL_ARRANCAR = os.getenv("INDEXAR_PG_AL_ARRANCAR", "1")
 CATALOGO_TIMEOUT_S = float(os.getenv("CATALOGO_TIMEOUT_S", "5"))
@@ -91,6 +98,11 @@ GRAFO_CHECKPOINT = os.getenv("GRAFO_CHECKPOINT", "false").strip().lower() in {
     "on",
 }
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:11434")
+EMBEDDINGS_BASE_URL = (
+    os.getenv("EMBEDDINGS_BASE_URL")
+    or os.getenv("EMBEDDING_BASE_URL")
+    or LLM_BASE_URL
+)
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
 LLM_MODELO = os.getenv("LLM_MODELO", MODELO_LOCAL_DEFECTO)
 LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "120"))

@@ -14,6 +14,7 @@ from .llm import (
     PASO_ALCANCE,
     PASO_ANALISIS_LLM,
     PASO_ROUTER,
+    PROMPT_CONTENT_SHA256,
     PROMPT_VERSION,
     RESULTADO_LLM_OCUPADO,
     AnalisisPropuesto,
@@ -121,6 +122,7 @@ def _registrar(
         argumentos = {
             "modelo_recibio_texto": False,
             "prompt_sha256": None,
+            "prompt_content_sha256": PROMPT_CONTENT_SHA256,
             "nota_id": correlation_id,
             "prompt_version": PROMPT_VERSION,
             "options": dict(analizador._opciones_local),

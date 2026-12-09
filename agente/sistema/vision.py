@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from collections.abc import Callable, Sequence
 from pathlib import Path
@@ -25,13 +26,22 @@ from .repositorio_decisiones import (
     registrar_directo,
 )
 
-PROMPT_VISION = (
-    "Analizá la foto de una planta industrial. Devolvé JSON conforme al esquema. "
-    "Marcá dano_estructural_grave=true solo si hay evidencia visual clara de daño "
-    "estructural grave, fuga activa desde ruptura, niple roto o pared de línea dañada. "
-    "No inventes valores ni citas. Si no está claro, usá false. Asigná tag/variable/fila "
-    "si podés inferirlo sin duda; si no, null."
-)
+from .prompts import prompt_sha256 as _prompt_sha256_registry
+from .prompts import prompt_version as _prompt_version_registry
+
+
+def _prompt_vision() -> str:
+    from .prompts import cargar_prompt
+
+    return cargar_prompt("vision")
+
+
+PROMPT_VISION = _prompt_vision()
+PROMPT_VISION_VERSION = _prompt_version_registry("vision")
+PROMPT_VISION_SHA256 = _prompt_sha256_registry("vision")
+PROMPT_VISION_CONTENT_SHA256 = PROMPT_VISION_SHA256
+PROMPT_VERSION = PROMPT_VISION_VERSION
+PROMPT_SHA256 = PROMPT_VISION_SHA256
 
 
 class RespuestaVision(BaseModel):
@@ -59,6 +69,33 @@ def _registrar_vision(
             "motivo": motivo,
             "detalle": detalle,
             "foto": foto.url,
+            "prompt_version": PROMPT_VISION_VERSION,
+            "prompt_sha256": PROMPT_VISION_SHA256,
+            "prompt_content_sha256": PROMPT_VISION_SHA256,
+        },
+    )
+
+
+def _registrar_vision_llm(
+    registro: RegistroDecisiones | None,
+    foto: Foto,
+    *,
+    modelo: str,
+    resultado: str,
+    prompt_sha256: str,
+) -> None:
+    registrar_directo(
+        registro,
+        correlation_id=foto.nota_id,
+        paso="vision_llm",
+        modelo=modelo,
+        argumentos={
+            "resultado": resultado,
+            "modelo_recibio_texto": True,
+            "nota_id": foto.nota_id,
+            "prompt_version": PROMPT_VISION_VERSION,
+            "prompt_sha256": prompt_sha256,
+            "prompt_content_sha256": PROMPT_VISION_SHA256,
         },
     )
 
@@ -172,28 +209,49 @@ class AnalizadorVisionOllama:
                 }
                 for indice, item in enumerate(items)
             ]
-            crudo = self._cliente.chatear(
-                self._modelo,
-                RespuestaVision.model_json_schema(),
-                [
-                    {
-                        "role": "user",
-                        "content": json.dumps(
-                            {
-                                "instruccion": PROMPT_VISION,
-                                "texto_nota": texto,
-                                "filas": filas,
-                                "foto": foto.url,
-                            },
-                            ensure_ascii=False,
-                        ),
-                        "images": [imagen],
-                    }
-                ],
+            contenido = json.dumps(
+                {
+                    "instruccion": PROMPT_VISION,
+                    "texto_nota": texto,
+                    "filas": filas,
+                    "foto": foto.url,
+                },
+                ensure_ascii=False,
             )
+            prompt_rendered_sha256 = hashlib.sha256(
+                contenido.encode("utf-8")
+            ).hexdigest()
+            try:
+                crudo = self._cliente.chatear(
+                    self._modelo,
+                    RespuestaVision.model_json_schema(),
+                    [
+                        {
+                            "role": "user",
+                            "content": contenido,
+                            "images": [imagen],
+                        }
+                    ],
+                )
+            except Exception:
+                _registrar_vision_llm(
+                    self._registro,
+                    foto,
+                    modelo=self._modelo,
+                    resultado="error",
+                    prompt_sha256=prompt_rendered_sha256,
+                )
+                raise
             try:
                 respuesta = RespuestaVision.model_validate_json(_contenido(crudo))
             except Exception as exc:
+                _registrar_vision_llm(
+                    self._registro,
+                    foto,
+                    modelo=self._modelo,
+                    resultado="invalido",
+                    prompt_sha256=prompt_rendered_sha256,
+                )
                 _registrar_vision(
                     self._registro,
                     foto,
@@ -204,6 +262,13 @@ class AnalizadorVisionOllama:
                 return AnalisisFoto(
                     foto=foto.url, pendiente=True, evidencia="análisis pendiente"
                 )
+            _registrar_vision_llm(
+                self._registro,
+                foto,
+                modelo=self._modelo,
+                resultado="ok",
+                prompt_sha256=prompt_rendered_sha256,
+            )
             respuesta = _sanitizar_respuesta_vision(
                 respuesta, items, foto, self._registro
             )
