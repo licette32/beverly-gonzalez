@@ -81,9 +81,108 @@ Fuente revisada: `correccion/corridas/*/*.json`.
 - La medición de máximos de audio en `agente/datos` / curso no prueba un pico
   `libre`. La validación local no corre escenarios.
 
-## Lo que NO está implementado
+## Confiabilidad agregada
 
-### Broker abierto del curso
+### Órdenes `Aprobada` y reinicio
+
+`RepositorioOrdenesPostgres.SQL_PENDIENTES` incluye `PendienteAprobacion`,
+`Borrador` y `Aprobada`. `CoordinadorPartes.reanudar_pendientes` re-publica
+cada orden `Aprobada` abierta en `Topicos.ORDENES` con el **mismo `id`** y el
+mismo payload persistido; **no re-transiciona** (`transicionar` no se llama) ni
+re-guarda (`guardar`, `guardar_si_estado` no se llaman). La re-publicación es
+idempotente por `id`; cubre el caso en que `publicar_orden` persistió `Aprobada`
+con `guardar_si_estado` pero `publicador(Topicos.ORDENES, ...)` falló. Cada
+re-publicación registra `paso="republicar_aprobada"`, `modelo=MODELO_CONTROL`,
+`orden_id`, `estado`, `equipo`, `correlation_id`. La exactly-once de entrega no
+se infiere sin ack del tablet; el consumidor debe deduplicar por `id`. Tests:
+`tests/test_confiabilidad.py`, test de restart con `publicador` original que
+falla, `guardar_si_estado` ya ejecutado, `id` estable, sin nueva transición ni
+save, repetido 20 veces. `tests/test_repositorio_ordenes.py` verifica `SQL`;
+`tests/test_confiabilidad.py` verifica `ColaPendientes` restart sin duplicar
+eventos/órdenes.
+
+### Backoff exponencial + jitter + breaker reutilizable
+
+`agente/sistema/backoff.py`, `BackoffCircuitBreaker`, `EstadoBreaker`
+(`cerrado`, `abierto`, `semiabierto`). `reloj`, `aleatorio`, `registro`,
+`correlation_id`, `failure_threshold`, `reset_timeout_s`, `backoff_base_s`,
+`backoff_cap_s`, `jitter`. `record_failure`, `record_success`, `allow`,
+`retraso_proximo`, `retraso_actual`, `proximo_intento`. `reset_on_recovery`.
+
+Cada fallo registra `paso="backoff_reintento"`, `intento`, `retraso_s`,
+`estado`, `motivo`. `breaker_abierto`, `breaker_semiabierto`, `breaker_cerrado`.
+Apertura registra `reset_timeout_s`. `MODELO_CONTROL`. No se bloquea el hilo:
+se calcula `_proximo_intento`; no hay `sleep`. Reintentos no descartan ni
+pierden items; los pendientes persisten. Condición `allow`; si no se permite
+intento, no se llama al recurso, pero no se saca la fila. Estado `semiabierto`
+reserva una sola prueba; `record_success` cierra; `record_failure` reabre;
+`reset_on_recovery` cierra; en `_marcar`, recuperación `_al_cambio(true)`;
+`DespachadorDrenaje.recuperar()`; `SondaEnlace.record_success()`; drenaje
+`_correr`. `_agendar_reintento`. Cuando la sonda confirma recuperación, el
+breaker de `SondaEnlace` y `DespachadorDrenaje` se resetea/cierra y se dispara
+`_correr` inmediatamente, sin esperar `_retraso_actual` ni `_proximo_intento`.
+El backoff regula sólo frecuencia de intentos. No cambia `_procesar_seguridad`
+ni `Latido`; alerta S1 y latido nunca llaman `SondaEnlace.espera_s`, nunca
+esperan backoff. `_al_cambio` en `main` llama `ColaPendientes.actualizar_enlace`
+y `DespachadorDrenaje.recuperar`.
+
+Backoff `full jitter`: techo exponencial `min(backoff_cap_s,
+backoff_base_s * 2**(intento - 1))`; con `jitter=true`, retraso
+`aleatorio.uniform(0, techo)`; sin jitter, `techo`. `reset_on_recovery`.
+Env / `.env.example` / `docker-compose.yml`:
+`BACKOFF_BASE_S=0.5`, `BACKOFF_CAP_S=10`, `BACKOFF_JITTER=true`,
+`BREAKER_FAILURE_THRESHOLD=3`, `BREAKER_RESET_TIMEOUT_S=5`. Defaults
+conservadores. `SondaEnlace._intervalo_s` sin fallos; con fallos usa
+`_retraso_actual`; `SondaEnlace.espera_s`; `SondaEnlace.probar`;
+`_detener.wait`, no `time.sleep`. `_urlopen`, `_detener`. `_arriba`;
+`_arriba` refleja el estado real confirmado; no asume enlace sólo porque el
+breaker esté `Semiabierto`. Corte real: `_urlopen` error o `arriba=false` ⇒
+`_arriba=false`; recuperación real `arriba=true` ⇒ `_arriba=true`.
+
+`SondaEnlace` `_breaker`; `_registro`. `DespachadorDrenaje._breaker`;
+`_registro`. Reintentos de `ColaPendientes` conservan `id`, `payload`,
+`creado_ts`, `ON CONFLICT`, `estado_esperado`; `ids()`, `cantidad`. Reintentos
+de `ColaFotosPersistida`, `_fotos_intentadas`, `_reintentar_tarea_foto`,
+`_fotos_pendientes`. Filas `pendiente` / `procesado`. `pendientes_sincronizar`
+sube durante corte y vuelve a 0; ver `tests/test_backoff.py`, `test_drenaje`,
+`test_cola_salida`, `test_confiabilidad`. `tests/test_backoff.py` prueba
+`closed/open/half-open`, una sola prueba, exponential/cap, full jitter
+`AleatorioMedio`/`AleatorioMaximo`, `jitter=false`, `no sleep`, reloj
+inyectado, `Sonda`, `Despachador`, `_agendar_reintento`, `_correr`, N fallos
+sin martillar, no descarte, recuperación, `pendientes_sincronizar`. `no real
+sleep`. `tests/test_confiabilidad.py` reinicio + concurrencia repetidas 20.
+
+### Concurrencia, reinicio y registro con Postgres
+
+`tests/test_confiabilidad.py`, `REPETICIONES=20`, `NOTAS`, `Barrier`,
+`timeout`, `RLock`, `Thread`, `join`. N notas concurrentes `_id_orden`,
+`_id`, `id_tablet`, `_clave`, `correlation_id`, ids `uuid.uuid5`; no ids
+duplicados, no deadlocks. `RegistroDecisionesMemoria`, `RegistroDecisiones`,
+`RepositorioDecisionesPostgres`, `_clave`, `_secuencias`, `_ultimos`. Restart
+`ColaPendientes`, `ColaSalida`, `DespachadorDrenaje`, `Sugerencias`,
+`ON CONFLICT`, `marcado condicional`. `RepositorioOrdenesPostgres`,
+`SQL_GUARDAR`, `SQL_GUARDAR_SI_ESTADO`, `SQL_PENDIENTES`, `ordenes_abiertas`,
+`_ya_abierta`, `_cache`, `_registro_ordenes`. Restart `Aprobada`. `_registrar`,
+`medir_y_registrar`, `registrar_directo`, `_log_error_decision`. 
+
+`RepositorioDecisionesPostgres.registrar` retry acotado
+`REGISTRO_DECISION_REINTENTOS=3`, `ErrorPersistenciaDecision`,
+`_ejecutar`, `_abrir_conexion`, `REINTENTOS_CONEXION_REGISTRO=1`,
+`TIMEOUT_CONEXION_REGISTRO_S`, `SQL_GUARDAR`, `id_decision`, `creado_ts`,
+`params`, `_clave`, `_secuencias`, `_ultimos`. Retry reutiliza `id_decision`
+y `params`; `ON CONFLICT (id) DO NOTHING`; retry acotado `max(1,int(...))`.
+Fallos lentos (`ErrorPersistenciaDecision`, slow Postgres) siguen sin perder
+alerta `AlertaSeguridad`, `mensaje_seguridad`, `MensajeTablet` `Borrador`,
+`OrdenSistema`, `Topicos.ORDENES`, `_procesar_seguridad`, `_procesar_parte`;
+`registrar_directo` captura; `_publicar_orden` / `medir_y_registrar` no vuelve
+a lanzar si `RegistroDecisiones.registrar` falla; si `RegistroDecisiones` sí
+lanza `ErrorPersistenciaDecision`, `registrar_directo` sigue no relanzar.
+Bounded retry interno `RepositorioDecisionesPostgres`. Config `.env.example`,
+`docker-compose.yml`. `docs/SEGURIDAD`.
+
+## No implementado / limitaciones conocidas
+
+### Broker del curso abierto
 
 El broker del curso no está cerrado por esta fase. En
 `C:\Users\bever\Desktop\novit-curso\academia2026-tp\planta\broker\mosquitto.conf`:
@@ -102,7 +201,7 @@ el paquete completo; no impide que el cliente/broker reciban o envíen bytes.
 Para proteger el broker hay que configurar listeners, `password_file`, `acl_file`,
 TLS, `message_size_limit` y red aparte fuera de esta fase.
 
-### CLI sin auth por defecto / alcance de la auth opcional
+### CLI sin autenticación por defecto / alcance de la auth opcional
 
 Por defecto `CLI_AUTH_TOKEN=""`, `auth_requerida=false`: el comportamiento
 actual no cambia; `--por` no es identidad autenticada, es texto auto-declarado.
@@ -127,7 +226,7 @@ Con token definido el comando equivalente es:
 docker compose exec agente python -m sistema.cli aprobar ORDEN_ID --por NOMBRE --token TOKEN
 ```
 
-### Medición `libre`
+### `libre` sin medir
 
 No hay `correccion/corridas/**/libre.json`, `registro`, timestamps ni pico
 real `libre`. Sólo el banco `libre=45` y `escenario=libre` con
@@ -135,25 +234,23 @@ real `libre`. Sólo el banco `libre=45` y `escenario=libre` con
 defecto no se presentan como medición `libre`. La elección del usuario usó
 `tormenta-perfecta` peak=4 y marca `libre` como no medido.
 
+### Cuotas sin calibrar con datos reales de `libre`
+
+Los umbrales `CUOTA_*`, `LLM_MAX_*`, `BACKOFF_*`, `BREAKER_*` son valores
+configurables elegidos conservadores; no están calibrados contra una corrida
+real `libre`. `tormenta-perfecta` pico medido=4 notas/h por corrida; `libre`
+sin pico. No se corren escenarios `tormenta-perfecta`, `libre`, ni Docker. No
+se afirma que `libre` esté dentro de cuota sin medición.
+
 ### Build y red
 
-- `Pillow>=11.0,<13` agregado a `agente/requirements.txt`; **no se reconstruyó**
-  Docker. Comando para verificar: `docker compose build agente`; revisar
-  resolución/instalación de Pillow y build exitoso.
 - No se probó Docker, red real, broker real, modelo real, Ollama, NVIDIA,
   escenarios `tormenta-perfecta`, `libre`, audio real completo, ni publicación
   MQTT contra el broker del curso.
-- No se agregó `ffmpeg`; no se convirtió arbitrariamente todo audio; soporte
-  de formatos no-WAV sólo se preserva cuando el transporte lo permite, pero
-  reconstrucción de truncado/trim garantizada sólo para WAV RIFF válido.
-- No se probó `Pillow` contra imágenes `webp`/`gif`/`bmp` completas en la suite
-  local; JPEG/PNG y corrupción/bomba sí. Si Pillow rechaza un formato, la foto
-  queda pendiente sin bloquear.
-- No se agregan presupuestos de costo extra; los presupuestos LLM existentes se
-  conservan. `CUOTA_TOTAL`, `CUOTA_PROFUNDIDAD`, `CUOTA_FANOUT` están
-  expuestos; el `fanout` registra exceso y no bloquea el camino determinista.
-  `GRAFO_RECURSION_LIMIT` está acotado por `CUOTA_TOTAL`. No se afirma un
-  fan-out interno adicional que `flujo` no crea.
+- No se reconstruyó Docker. `Pillow` requirement; comando `docker compose
+  build agente`.
+- No se agrega `ffmpeg`. No se probó Postgres real sin Docker; retry testeado
+  con `_ejecutar` inyectado. `tests/test_confiabilidad.py` no abre Postgres.
 
 ## Relación con `docs/LIMITES.md`
 
