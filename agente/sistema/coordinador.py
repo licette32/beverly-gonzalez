@@ -48,10 +48,12 @@ from .ordenes import (
 from .parte import ItemParte, extraer_items
 from .repositorio import EstadoNota, RepositorioMemoria
 from .repositorio_decisiones import (
+    MODELO_CONTROL,
     RegistroDecisiones,
     argumentos_historian,
     correlation_de_orden,
     medir_y_registrar,
+    registrar_directo,
     registrar_herramienta,
 )
 from .seguridad import Deteccion
@@ -113,6 +115,7 @@ class CoordinadorPartes:
             return
         n_pendientes = 0
         n_borradores = 0
+        n_republicadas = 0
         for orden in pendientes:
             correlation_id = (
                 orden.evento_ids[0] if orden.evento_ids else orden.id
@@ -144,6 +147,32 @@ class CoordinadorPartes:
                     orden.equipo,
                     correlation_id,
                 )
+            elif orden.estado == EstadoOrden.aprobada:
+                try:
+                    self._cliente.publicar(Topicos.ORDENES, orden)
+                except Exception:
+                    log.exception(
+                        "no se pudo re-publicar la orden aprobada %s", orden.id
+                    )
+                    continue
+                registrar_directo(
+                    self._registro,
+                    correlation_id=correlation_id,
+                    paso="republicar_aprobada",
+                    modelo=MODELO_CONTROL,
+                    argumentos={
+                        "orden_id": orden.id,
+                        "estado": orden.estado.value,
+                        "equipo": orden.equipo,
+                    },
+                )
+                n_republicadas += 1
+                log.info(
+                    "orden aprobada re-publicada id=%s equipo=%s correlation_id=%s",
+                    orden.id,
+                    orden.equipo,
+                    correlation_id,
+                )
             elif orden.estado == EstadoOrden.borrador:
                 n_borradores += 1
                 log.info(
@@ -158,6 +187,7 @@ class CoordinadorPartes:
             n_pendientes,
             n_borradores,
         )
+        log.info("ordenes aprobadas re-publicadas=%s", n_republicadas)
 
     def _publicar_eventos_parte(
         self,

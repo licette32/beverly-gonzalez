@@ -56,7 +56,7 @@ SELECT payload FROM ordenes WHERE id = %s
 
 SQL_PENDIENTES = """
 SELECT payload FROM ordenes
-WHERE estado IN (%s, %s)
+WHERE estado IN (%s, %s, %s)
 ORDER BY (payload->>'ts')::timestamptz, id
 """
 
@@ -215,7 +215,11 @@ class RepositorioOrdenesPostgres:
         filas = self._ejecutar(
             "cargar órdenes pendientes",
             SQL_PENDIENTES,
-            (EstadoOrden.pendiente.value, EstadoOrden.borrador.value),
+            (
+                EstadoOrden.pendiente.value,
+                EstadoOrden.borrador.value,
+                EstadoOrden.aprobada.value,
+            ),
             fetch=lambda cursor: cursor.fetchall(),
         )
         return [_orden_desde_payload(fila[0]) for fila in filas]

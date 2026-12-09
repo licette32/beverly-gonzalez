@@ -50,6 +50,7 @@ VISION_MODELO = os.getenv("VISION_MODELO", "qwen3.5:4b")
 VISION_TIMEOUT_S = float(os.getenv("VISION_TIMEOUT_S", os.getenv("LLM_TIMEOUT_S", "120")))
 POSTGRES_DSN = os.getenv("POSTGRES_DSN", "")
 POSTGRES_REINTENTO_S = float(os.getenv("POSTGRES_REINTENTO_S", "2"))
+REGISTRO_DECISION_REINTENTOS = int(os.getenv("REGISTRO_DECISION_REINTENTOS", "3"))
 EMBEDDING_DIM = int(os.getenv("EMBEDDING_DIM", "4096"))
 PG_TIMEOUT_S = float(os.getenv("PG_TIMEOUT_S", "5"))
 INDEXAR_PG_AL_ARRANCAR = os.getenv("INDEXAR_PG_AL_ARRANCAR", "1")
@@ -157,6 +158,16 @@ SENSORES_ANOMALIA_SPAN_MIN = float(os.getenv("SENSORES_ANOMALIA_SPAN_MIN", "10")
 MANUALES_TIMEOUT_S = float(os.getenv("MANUALES_TIMEOUT_S", "15"))
 MANUALES_TEXTO_MAX = int(os.getenv("MANUALES_TEXTO_MAX", "400"))
 FLUJO_LIMITE_S = float(os.getenv("FLUJO_LIMITE_S", "600"))
+BACKOFF_BASE_S = float(os.getenv("BACKOFF_BASE_S", "0.5"))
+BACKOFF_CAP_S = float(os.getenv("BACKOFF_CAP_S", "10"))
+BACKOFF_JITTER = os.getenv("BACKOFF_JITTER", "true").strip().lower() in {
+    "1",
+    "true",
+    "yes",
+    "on",
+}
+BREAKER_FAILURE_THRESHOLD = int(os.getenv("BREAKER_FAILURE_THRESHOLD", "3"))
+BREAKER_RESET_TIMEOUT_S = float(os.getenv("BREAKER_RESET_TIMEOUT_S", "5"))
 REINTENTOS_TOOL_LECTURA = int(os.getenv("REINTENTOS_TOOL_LECTURA", "2"))
 ESPERA_REINTENTO_TOOL_S = float(os.getenv("ESPERA_REINTENTO_TOOL_S", "0.5"))
 UMBRAL_LOOP_PASOS = int(

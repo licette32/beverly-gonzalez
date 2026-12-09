@@ -210,7 +210,7 @@ def main() -> None:
         # No drenar en el hilo de SondaEnlace: disparar el hilo de drenaje aparte.
         cola_pendientes.actualizar_enlace(arriba, drenar=False)
         if arriba:
-            despachador.disparar()
+            despachador.recuperar()
 
     # `drenar=` conecta el despachador por tipo (analisis/foto/fotos/evento/orden);
     # `_drenar` resuelve `despachador` al llamarse, después de construirlo.
@@ -221,6 +221,7 @@ def main() -> None:
         timeout_s=ENLACE_SONDA_TIMEOUT_S,
         intervalo_s=ENLACE_SONDA_INTERVALO_S,
         al_cambio=_al_cambio,
+        registro=registro_decisiones,
     )
     analizador_vision = AnalizadorVisionOllama(
         habilitado=VISION_HABILITADO,

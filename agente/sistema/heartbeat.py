@@ -11,12 +11,19 @@ from typing import Any, Callable
 
 from planta_contrato import EstadoSistema, Topicos
 
+from .backoff import BackoffCircuitBreaker
 from .config import (
+    BACKOFF_BASE_S,
+    BACKOFF_CAP_S,
+    BACKOFF_JITTER,
+    BREAKER_FAILURE_THRESHOLD,
+    BREAKER_RESET_TIMEOUT_S,
     ENLACE_SONDA_INTERVALO_S,
     ENLACE_SONDA_TIMEOUT_S,
     ENLACE_SONDA_URL,
 )
 from .mqtt import ClienteMQTT
+from .repositorio_decisiones import RegistroDecisiones
 
 log = logging.getLogger(__name__)
 
@@ -255,6 +262,8 @@ class SondaEnlace(threading.Thread):
         urlopen: Callable[[str, float], Any] | None = None,
         al_cambio: Callable[[bool], None] | None = None,
         arriba_inicial: bool = True,
+        breaker: BackoffCircuitBreaker | None = None,
+        registro: RegistroDecisiones | None = None,
     ) -> None:
         super().__init__(name="sonda-enlace", daemon=True)
         self._url = url
@@ -264,22 +273,21 @@ class SondaEnlace(threading.Thread):
         self._al_cambio = al_cambio
         self._arriba = arriba_inicial
         self._detener = threading.Event()
+        self._breaker = breaker or BackoffCircuitBreaker(
+            failure_threshold=BREAKER_FAILURE_THRESHOLD,
+            reset_timeout_s=BREAKER_RESET_TIMEOUT_S,
+            backoff_base_s=BACKOFF_BASE_S,
+            backoff_cap_s=BACKOFF_CAP_S,
+            jitter=BACKOFF_JITTER,
+            registro=registro,
+            correlation_id="sonda_enlace",
+        )
 
     @property
     def arriba(self) -> bool:
         return self._arriba
 
-    def probar(self) -> bool:
-        try:
-            with self._urlopen(self._url, timeout=self._timeout_s) as respuesta:
-                datos = json.load(respuesta)
-                if isinstance(datos, dict) and "arriba" in datos:
-                    arriba = bool(datos.get("arriba", True))
-                else:
-                    arriba = False
-        except Exception as exc:
-            log.warning("sonda de enlace sin respuesta: %s", exc)
-            arriba = False
+    def _marcar(self, arriba: bool) -> bool:
         if arriba == self._arriba:
             return arriba
         self._arriba = arriba
@@ -290,10 +298,36 @@ class SondaEnlace(threading.Thread):
                 log.exception("falló el aviso de cambio de enlace")
         return arriba
 
+    def probar(self) -> bool:
+        if not self._breaker.allow():
+            return self._arriba
+        try:
+            with self._urlopen(self._url, timeout=self._timeout_s) as respuesta:
+                datos = json.load(respuesta)
+                if isinstance(datos, dict) and "arriba" in datos:
+                    arriba = bool(datos.get("arriba", True))
+                else:
+                    arriba = False
+        except Exception as exc:
+            log.warning("sonda de enlace sin respuesta: %s", exc)
+            arriba = False
+        if arriba:
+            self._breaker.record_success()
+            self._marcar(True)
+        else:
+            self._breaker.record_failure("sonda_sin_respuesta_o_arriba_false")
+            self._marcar(False)
+        return arriba
+
+    def espera_s(self, intervalo_s: float | None = None) -> float:
+        return self._breaker.retraso_proximo(
+            self._intervalo_s if intervalo_s is None else intervalo_s
+        )
+
     def run(self) -> None:
         while not self._detener.is_set():
             self.probar()
-            if self._detener.wait(self._intervalo_s):
+            if self._detener.wait(self.espera_s()):
                 return
 
     def detener(self) -> None:

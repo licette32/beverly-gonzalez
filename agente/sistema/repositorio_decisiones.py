@@ -15,7 +15,7 @@ from typing import Any, Protocol, TypeVar
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from .config import POSTGRES_REINTENTO_S
+from .config import POSTGRES_REINTENTO_S, REGISTRO_DECISION_REINTENTOS
 
 log = logging.getLogger(__name__)
 
@@ -382,33 +382,39 @@ class RepositorioDecisionesPostgres(_BaseDecisiones):
         duracion_ms: int = 0,
     ) -> None:
         id_decision, correlation_id, _, creado_ts = self._clave(correlation_id, paso)
-        try:
-            self._ejecutar(
-                "guardar decisión",
-                SQL_GUARDAR,
-                (
-                    id_decision,
-                    correlation_id,
-                    tarea,
-                    paso,
-                    modelo,
-                    herramienta,
-                    json.dumps(dict(argumentos or {}), ensure_ascii=False),
-                    tokens,
-                    costo_usd,
-                    duracion_ms,
-                    creado_ts,
-                ),
-                reintentos_conexion=REINTENTOS_CONEXION_REGISTRO,
-                timeout_s=TIMEOUT_CONEXION_REGISTRO_S,
-            )
-        except Exception as exc:
-            _log_error_decision(
-                paso=paso,
-                correlation_id=correlation_id,
-                argumentos=argumentos,
-                exc=exc,
-            )
+        params = (
+            id_decision,
+            correlation_id,
+            tarea,
+            paso,
+            modelo,
+            herramienta,
+            json.dumps(dict(argumentos or {}), ensure_ascii=False),
+            tokens,
+            costo_usd,
+            duracion_ms,
+            creado_ts,
+        )
+        intentos = max(1, int(REGISTRO_DECISION_REINTENTOS))
+        for intento in range(1, intentos + 1):
+            try:
+                self._ejecutar(
+                    "guardar decisión",
+                    SQL_GUARDAR,
+                    params,
+                    reintentos_conexion=REINTENTOS_CONEXION_REGISTRO,
+                    timeout_s=TIMEOUT_CONEXION_REGISTRO_S,
+                )
+                return
+            except Exception as exc:
+                if intento >= intentos:
+                    _log_error_decision(
+                        paso=paso,
+                        correlation_id=correlation_id,
+                        argumentos=argumentos,
+                        exc=exc,
+                    )
+                    return
 
     def listar(self, correlation_id: str) -> list[DecisionRegistrada]:
         filas = self._ejecutar(
