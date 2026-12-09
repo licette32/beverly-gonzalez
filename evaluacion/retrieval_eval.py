@@ -11,6 +11,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Any
 
 RAIZ = Path(__file__).resolve().parents[1]
 AGENTE = RAIZ / "agente"
@@ -20,6 +21,43 @@ if str(AGENTE) not in sys.path:
 from sistema import indexado, rag  # noqa: E402
 
 BASE_BM25 = {"hit@5": 0.85, "recall@5": 0.66}
+
+
+def evaluar_reducida() -> dict[str, Any]:
+    suite = [
+        {"id": "mini-1", "relevantes": ["doc-1"]},
+        {"id": "mini-2", "relevantes": ["doc-2", "doc-3"]},
+    ]
+
+    def buscar(pregunta: str, k: int = 5, **kwargs: Any) -> list[str]:
+        if pregunta == "mini-1":
+            return ["doc-1"]
+        return ["doc-x", "doc-2", "doc-3"]
+
+    hit_total = 0.0
+    recall_total = 0.0
+    for pregunta in suite:
+        relevantes = list(pregunta.get("relevantes") or [])
+        if pregunta["id"] == "mini-1":
+            buscar_pregunta = "mini-1"
+        else:
+            buscar_pregunta = pregunta["id"]
+        top = buscar(buscar_pregunta, k=5)[:5]
+        esperados = set(relevantes)
+        encontrados = esperados & set(top)
+        hit_total += float(bool(encontrados))
+        recall_total += (len(encontrados) / len(esperados)) if esperados else 0.0
+    n = len(suite)
+    return {
+        "suite": n,
+        "hit@5": hit_total / n if n else None,
+        "recall@5": recall_total / n if n else None,
+        "fuente": "reducida sintetica sin datos planta",
+        "total": {
+            "hit@5": hit_total / n if n else None,
+            "recall@5": recall_total / n if n else None,
+        },
+    }
 
 
 def cargar_suite(curso: Path) -> list[dict]:

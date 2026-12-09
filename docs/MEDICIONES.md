@@ -4,11 +4,22 @@ Regla: **solo se reportan números que se midieron**. Todo lo demás va como `SU
 
 ## Hardware
 
+### Requisito objetivo de planta
+
 | Campo | Valor | Estado |
 |---|---|---|
-| CPU | i3-1115G4 | MEDIDO |
-| Núcleos / hilos | 2 núcleos / 4 hilos | MEDIDO |
-| RAM total | 8 GB | MEDIDO |
+| CPU | 4 CPU | REQUISITO; no confundir con condiciones históricas medidas |
+| RAM total | 8 GiB | REQUISITO; no confundir con condiciones históricas medidas |
+| GPU | no requerida; sin GPU | REQUISITO |
+| Presupuesto | 4 CPU + 8 GiB total; no por contenedor | REQUISITO |
+
+### Condiciones históricas de medición
+
+| Campo | Valor | Estado |
+|---|---|---|
+| CPU | i3-1115G4 | MEDIDO (condición histórica; no requisito) |
+| Núcleos / hilos | 2 núcleos / 4 hilos | MEDIDO (condición histórica; no requisito) |
+| RAM total | 8 GB | MEDIDO (condición histórica) |
 | GPU | sin GPU | MEDIDO |
 
 ## Corrector (con `LLM_HABILITADO=true`)
@@ -82,9 +93,9 @@ Notas: `nota` es `puntos / peso_medido * 100`, no nota sobre `peso_total=93`. `A
 | Latencia **caliente** | **3 s** | MEDIDO | primera ejecución 17 s; segunda 3 s (carga en RAM) |
 | Latencia **frío** (primera carga en RAM) | **17 s** | MEDIDO | — |
 | Timeout estricto nivel 1 (`LLM_NIVEL1_TIMEOUT_S`) | 5 s | MEDIDO (config) | si no responde → nivel 0 + sugerencia tardía |
-| RAM `novit-ollama-1` **idle** (sin modelo cargado) | 114.6 MiB / 6 GiB | MEDIDO | `docker stats --no-stream novit-ollama-1` |
-| RAM `novit-ollama-1` **modelo cargado** | 538.8 MiB / 6 GiB | MEDIDO | `docker stats` tras `ollama run qwen2.5:1.5b` |
-| Límite memoria contenedor | 6 GiB (`OLLAMA_MEMORY` default 6g) | MEDIDO (config) | `docker-compose.llm.yml` |
+| RAM `novit-ollama-1` **idle** (sin modelo cargado) | 114.6 MiB / 6 GiB (condición histórica; límite actual separado) | MEDIDO histórico | `docker stats --no-stream novit-ollama-1` |
+| RAM `novit-ollama-1` **modelo cargado** | 538.8 MiB / 6 GiB (condición histórica; límite actual separado) | MEDIDO histórico | `docker stats` tras `ollama run qwen2.5:1.5b` |
+| Límite memoria contenedor | 4 GiB (`OLLAMA_MEMORY` default 4g) | MEDIDO (config actual) | `docker-compose.llm.yml`; no re-medir |
 | Costo token Ollama local | 0 | MEDIDO | sin proveedor; `LLM_COSTO_*=0` default |
 | Acierto nivel 1 (causas) | no medido | no medido | sin dataset etiquetado |
 

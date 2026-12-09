@@ -1,6 +1,6 @@
 <div align="center">
 
-# Agente de planta · Entrega 3
+# Agente de planta
 
 ![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)
 ![Docker](https://img.shields.io/badge/Docker_Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white)
@@ -180,7 +180,7 @@ docker compose -p planta exec broker mosquitto_sub -t "sistema/#" -v
 
 ## Mediciones
 
-Solo se reportan números medidos; lo demás figura como `SUPUESTO` o `no medido`. Hardware de las pruebas: notebook de 2 núcleos / 4 hilos, 8 GB, sin GPU dedicada. Método y detalle en [docs/MEDICIONES.md](docs/MEDICIONES.md).
+Solo se reportan números medidos; lo demás figura como `SUPUESTO` o `no medido`. **Requisito de planta:** 4 CPU + 8 GiB. **Condiciones históricas de medición:** notebook de 2 núcleos / 4 hilos, 8 GB, sin GPU dedicada. Método y detalle en [docs/MEDICIONES.md](docs/MEDICIONES.md).
 
 | Componente | Latencia | Tokens | RAM | Estado |
 |---|---|---|---|---|

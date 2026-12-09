@@ -118,7 +118,7 @@ def test_chat_ollama_num_ctx_num_predict_num_thread_reasoning_false() -> None:
     modulo = SimpleNamespace(ChatOllama=ChatOllamaFalso)
     cliente = ClienteLangChain(nivel=1, base_url="http://localhost:11434")
     with patch.dict(sys.modules, {"langchain_ollama": modulo}):
-        cliente._cadena("qwen2.5:0.5b", timeout_s=3.0)
+        cliente._cadena("qwen2.5:1.5b", timeout_s=3.0)
 
     assert instancias[0].kwargs["num_ctx"] == 2048
     assert instancias[0].kwargs["num_predict"] == 1024

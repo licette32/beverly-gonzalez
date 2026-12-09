@@ -73,4 +73,4 @@ No hay expiración automática: el estado de la nota, las órdenes, los cierres 
 
 ## Privacidad
 
-Las transcripciones contienen lo que dijo el operario. Todo el procesamiento y el almacenamiento crítico es local; no se envía nada a servicios externos. El LLM es opcional, suele apuntar a un Ollama local y, cuando se usa un host externo, respeta el proxy de planta y `NO_PROXY` para el host local.
+Las transcripciones contienen lo que dijo el operario. El camino crítico y el almacenamiento esencial son locales. Nivel 1 puede usar Ollama local. El Nivel 2 puede usar NVIDIA si `LLM_NUBE_*` está configurado; en ese caso se envían los datos mínimos permitidos (`candidatas`, `firmas`, `antecedentes` resumidos, nunca audio) según `README.md`, con enlace y presupuesto. Sin Nivel 2, el análisis local o sin enlace no envía audio ni fotos a servicios externos. Cuando se usa un host externo, respeta el proxy de planta y `NO_PROXY` para el host local.
