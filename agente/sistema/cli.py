@@ -12,6 +12,9 @@ from typing import Any
 from planta_contrato import EstadoOrden
 
 from sistema.config import (
+    LLM_API_KEY,
+    LLM_BASE_URL,
+    LLM_MODELO,
     MQTT_HOST,
     MQTT_PORT,
     OPERADOR_MAX,
@@ -28,6 +31,7 @@ from sistema.habilita import (
     motivo_sugerido,
 )
 from sistema.heartbeat import RUTA_COLA_SALIDA
+from sistema.llm import AnalizadorLLM
 from sistema.mqtt import ClienteMQTT
 from sistema.ordenes import ErrorEstadoEsperado, publicar_orden
 from sistema.repositorio_cierres import RepositorioCierresPostgres
@@ -114,6 +118,10 @@ def _parser() -> argparse.ArgumentParser:
     subcomandos.add_parser("metricas")
     traza = subcomandos.add_parser("traza")
     traza.add_argument("correlation_id")
+    modelos = subcomandos.add_parser("modelos")
+    modelos_subcomandos = modelos.add_subparsers(dest="modelos_comando", required=True)
+    modelos_subcomandos.add_parser("probar")
+    subcomandos.add_parser("reindexar")
     subcomandos.add_parser("cierre").add_argument("orden_id")
     habilita = subcomandos.add_parser("habilita")
     habilita.add_argument("orden_id")
@@ -134,6 +142,36 @@ def main(
 ) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.comando == "modelos":
+        if args.modelos_comando == "probar":
+            analizador = AnalizadorLLM(
+                habilitado=True,
+                base_url=LLM_BASE_URL,
+                api_key=LLM_API_KEY,
+                modelo=LLM_MODELO,
+                agrafo=False,
+                nube_base_url="",
+                registro=registro,
+            )
+            resultado = analizador.probar_contrato()
+            print(json.dumps(resultado, ensure_ascii=False, indent=2, default=str))
+            if not resultado["apto"]:
+                print(resultado["aviso"], file=sys.stderr)
+            return 0
+        parser.error(f"comando modelos desconocido: {args.modelos_comando}")
+    if args.comando == "reindexar":
+        if not POSTGRES_DSN:
+            print("POSTGRES_DSN no configurado", file=sys.stderr)
+            return 1
+        from sistema.indexar import reindexar
+
+        try:
+            total = reindexar()
+        except Exception as exc:
+            print(f"error durante reindexación: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps({"reindexados": total}, ensure_ascii=False))
+        return 0
     if registro is None and POSTGRES_DSN:
         registro = RepositorioDecisionesPostgres(POSTGRES_DSN)
     if args.comando == "metricas":

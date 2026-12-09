@@ -18,6 +18,13 @@ from .indexado import cargar_desde_api
 from .indice_pg import crear_tabla, indexar
 
 
+def reindexar() -> int:
+    fragmentos = cargar_desde_api(PLANTA_BASE_URL)
+    modelo = obtener_modelo([f.texto for f in fragmentos])
+    crear_tabla()
+    return indexar(fragmentos, modelo)
+
+
 def main() -> None:
     """Indexa los fragmentos desde la API y crea la tabla pgvector."""
     if INDEXAR_PG_AL_ARRANCAR != "1":

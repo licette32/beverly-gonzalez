@@ -55,6 +55,47 @@ MODELO_NUBE_DEFECTO = str(MODELOS["nube"]["tag"])
 OPCIONES_LOCAL_DEFECTO: dict[str, Any] = dict(MODELOS["local"]["options"])
 OPCIONES_NUBE_DEFECTO: dict[str, Any] = dict(MODELOS["nube"]["options"])
 
+PERFILES_MODELOS: dict[str, dict[str, Any]] = {
+    modelo: {
+        "modelo": modelo,
+        "tag": modelo,
+        "timeout_s": 120.0,
+        "nivel1_timeout_s": 5.0,
+        "num_ctx": 2048,
+        "soporta_json_schema": None,
+        "json_schema_medido": False,
+        "medido": False,
+    }
+    for modelo in (
+        "ministral-3:3b",
+        "qwen3.5:2b",
+        "qwen3.5:4b",
+        "qwen3.5:9b",
+        "gemma4:e2b",
+        "gemma3:1b",
+        "qwen2.5:1.5b",
+    )
+}
+
+PERFILES = PERFILES_MODELOS
+MODELOS_LOCALES_CONTRATO = tuple(PERFILES_MODELOS)
+
+
+def perfil_modelo(modelo: str) -> dict[str, Any]:
+    perfil = PERFILES_MODELOS.get(modelo)
+    if perfil is not None:
+        return dict(perfil)
+    return {
+        "modelo": modelo,
+        "tag": modelo,
+        "timeout_s": 120.0,
+        "nivel1_timeout_s": 5.0,
+        "num_ctx": 2048,
+        "soporta_json_schema": None,
+        "json_schema_medido": False,
+        "medido": False,
+    }
+
 
 def modelo_de_nivel(nivel: int) -> dict[str, Any]:
     for modelo in MODELOS.values():
