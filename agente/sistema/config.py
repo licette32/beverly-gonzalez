@@ -1,5 +1,12 @@
 import os
 
+from .modelos import (
+    MODELO_LOCAL_DEFECTO,
+    MODELO_NUBE_DEFECTO,
+    OPCIONES_LOCAL_DEFECTO,
+    OPCIONES_NUBE_DEFECTO,
+)
+
 MQTT_HOST = os.getenv("MQTT_HOST", "broker")
 MQTT_PORT = int(os.getenv("MQTT_PORT", "1883"))
 SISTEMA = os.getenv("SISTEMA_NOMBRE", "pia3-agente-planta")
@@ -58,7 +65,7 @@ GRAFO_CHECKPOINT = os.getenv("GRAFO_CHECKPOINT", "false").strip().lower() in {
 }
 LLM_BASE_URL = os.getenv("LLM_BASE_URL", "http://localhost:11434")
 LLM_API_KEY = os.getenv("LLM_API_KEY", "")
-LLM_MODELO = os.getenv("LLM_MODELO", "qwen2.5:1.5b")
+LLM_MODELO = os.getenv("LLM_MODELO", MODELO_LOCAL_DEFECTO)
 LLM_TIMEOUT_S = float(os.getenv("LLM_TIMEOUT_S", "120"))
 LLM_COSTO_USD_POR_MTOK_ENTRADA = float(
     os.getenv("LLM_COSTO_USD_POR_MTOK_ENTRADA", "0")
@@ -74,10 +81,22 @@ LLM_BASE_URL_LOCAL_DEFECTO = "http://ollama:11434"
 # entrada puede cambiarlos. Vacío => nube no disponible.
 LLM_NUBE_BASE_URL = os.getenv("LLM_NUBE_BASE_URL", "")
 LLM_NUBE_API_KEY = os.getenv("LLM_NUBE_API_KEY", "")
-LLM_NUBE_MODELO = os.getenv("LLM_NUBE_MODELO", "")
+LLM_NUBE_MODELO = os.getenv("LLM_NUBE_MODELO", MODELO_NUBE_DEFECTO)
 LLM_NUBE_TIMEOUT_S = float(os.getenv("LLM_NUBE_TIMEOUT_S", "8"))
 # Presupuesto conservador por defecto (todo overridable por entorno).
-LLM_MAX_TOKENS_POR_LLAMADA = int(os.getenv("LLM_MAX_TOKENS_POR_LLAMADA", "1024"))
+LLM_MAX_TOKENS_POR_LLAMADA = int(
+    os.getenv("LLM_MAX_TOKENS_POR_LLAMADA", str(OPCIONES_LOCAL_DEFECTO["num_predict"]))
+)
+# Opciones efectivas de generación, versionadas en `modelos.py`. El tope de
+# salida queda atado a LLM_MAX_TOKENS_POR_LLAMADA para no exceder el presupuesto.
+LLM_OPTIONS_LOCAL: dict[str, object] = {
+    **OPCIONES_LOCAL_DEFECTO,
+    "num_predict": LLM_MAX_TOKENS_POR_LLAMADA,
+}
+LLM_OPTIONS_NUBE: dict[str, object] = {
+    **OPCIONES_NUBE_DEFECTO,
+    "max_tokens": LLM_MAX_TOKENS_POR_LLAMADA,
+}
 LLM_MAX_LLAMADAS_POR_EVENTO = int(os.getenv("LLM_MAX_LLAMADAS_POR_EVENTO", "2"))
 LLM_MAX_TOKENS_POR_EVENTO = int(os.getenv("LLM_MAX_TOKENS_POR_EVENTO", "4096"))
 LLM_MAX_LLAMADAS_POR_HORA = int(os.getenv("LLM_MAX_LLAMADAS_POR_HORA", "60"))

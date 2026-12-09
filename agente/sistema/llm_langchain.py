@@ -17,12 +17,18 @@ class ClienteLangChain:
         api_key: str = "",
         timeout_s: float = 5.0,
         runnable: Any | None = None,
+        options: Mapping[str, Any] | None = None,
     ) -> None:
         self._nivel = nivel
         self._base_url = base_url
         self._api_key = api_key
         self._timeout_s = max(0.001, float(timeout_s))
         self._runnable = runnable
+        if options is None:
+            from .config import LLM_OPTIONS_LOCAL, LLM_OPTIONS_NUBE
+
+            options = LLM_OPTIONS_LOCAL if nivel == 1 else LLM_OPTIONS_NUBE
+        self._options = dict(options)
 
     def _cadena(self, modelo: str, timeout_s: float | None = None) -> Any:
         if self._runnable is not None:
@@ -34,13 +40,19 @@ class ClienteLangChain:
             opciones: dict[str, Any] = {
                 "model": modelo,
                 "base_url": self._base_url,
-                "temperature": 0,
-                "num_ctx": 2048,
-                "num_predict": 384,
-                "num_thread": 2,
                 "reasoning": False,
                 "client_kwargs": {"timeout": effective_timeout},
             }
+            for clave in (
+                "temperature",
+                "seed",
+                "num_ctx",
+                "num_predict",
+                "num_thread",
+                "keep_alive",
+            ):
+                if clave in self._options:
+                    opciones[clave] = self._options[clave]
             if timeout_s is not None:
                 import httpx
 
@@ -54,11 +66,17 @@ class ClienteLangChain:
         from langchain_nvidia_ai_endpoints import ChatNVIDIA
 
         effective_timeout = self._timeout_s if timeout_s is None else max(0.001, float(timeout_s))
-        chat = ChatNVIDIA(
-            model=modelo,
-            api_key=self._api_key,
-            base_url=self._base_url or None,
-        )
+        opciones_nube: dict[str, Any] = {
+            "model": modelo,
+            "api_key": self._api_key,
+            "base_url": self._base_url or None,
+        }
+        for clave in ("temperature", "seed", "top_p", "stop"):
+            if clave in self._options:
+                opciones_nube[clave] = self._options[clave]
+        if "max_tokens" in self._options:
+            opciones_nube["max_completion_tokens"] = self._options["max_tokens"]
+        chat = ChatNVIDIA(**opciones_nube)
         cliente_interno = getattr(chat, "_client", None)
         if timeout_s is not None and cliente_interno is not None and hasattr(cliente_interno, "timeout"):
             cliente_interno.timeout = effective_timeout

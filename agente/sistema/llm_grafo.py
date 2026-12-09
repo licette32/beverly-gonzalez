@@ -123,6 +123,7 @@ def _registrar(
             "prompt_sha256": None,
             "nota_id": correlation_id,
             "prompt_version": PROMPT_VERSION,
+            "options": dict(analizador._opciones_local),
             **argumentos,
         }
     registrar_directo(
@@ -217,8 +218,17 @@ def _router_inicial(analizador: AnalizadorLLM, state: EstadoAnalisis) -> EstadoA
         return {**estado, "nivel_inicial": nivel, "resultado": None, "siguiente": "fallback"}
     if huella in analizador._cache:
         cacheada = analizador._cache[huella]
+        opciones_cache = dict(
+            cacheada.opciones
+            or (
+                analizador._opciones_local
+                if cacheada.nivel == 1
+                else analizador._opciones_nube
+            )
+        )
         _registrar(
-            analizador, estado, PASO_ANALISIS_LLM, "cache", {"huella": huella, "nivel": cacheada.nivel},
+            analizador, estado, PASO_ANALISIS_LLM, "cache",
+            {"huella": huella, "nivel": cacheada.nivel, "options": opciones_cache},
             modelo=cacheada.modelo, tokens=0, costo_usd=0.0, duracion_ms=0,
         )
         return {**estado, "nivel_inicial": nivel, "resultado": cacheada, "siguiente": "cache_return"}
@@ -230,7 +240,8 @@ def _router_inicial(analizador: AnalizadorLLM, state: EstadoAnalisis) -> EstadoA
         return {**estado, "nivel_inicial": nivel, "resultado": None, "siguiente": "fallback"}
 
     mensajes = _recortar_mensajes(
-        construir_mensajes(evento, evidencia, antecedentes, causas), analizador._max_tokens_por_llamada,
+        construir_mensajes(evento, evidencia, antecedentes, causas),
+        analizador._max_tokens_prompt(),
     )
     return {**estado, "nivel_inicial": nivel, "mensajes": mensajes, "siguiente": "nivel1"}
 

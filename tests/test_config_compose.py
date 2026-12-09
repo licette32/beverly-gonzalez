@@ -122,10 +122,17 @@ def test_defaults_llm_habilitado_false_en_config_compose_y_env_example():
 
 
 def test_defaults_modelo_llm_unicos_en_config_compose_env_example():
-    modelo = "qwen2.5:1.5b"
-    assert _config_getenv_default("LLM_MODELO") == modelo
-    assert _env_example()["LLM_MODELO"] == modelo
-    assert _compose_default(_compose_value("LLM_MODELO"), "LLM_MODELO") == modelo
+    from sistema.modelos import MODELO_LOCAL_DEFECTO, MODELO_NUBE_DEFECTO
+
+    assert _config_getenv_default("LLM_MODELO") == "MODELO_LOCAL_DEFECTO"
+    assert _env_example()["LLM_MODELO"] == MODELO_LOCAL_DEFECTO
+    assert _compose_default(_compose_value("LLM_MODELO"), "LLM_MODELO") == MODELO_LOCAL_DEFECTO
+    assert _config_getenv_default("LLM_NUBE_MODELO") == "MODELO_NUBE_DEFECTO"
+    assert _env_example()["LLM_NUBE_MODELO"] == MODELO_NUBE_DEFECTO
+    assert (
+        _compose_default(_compose_value("LLM_NUBE_MODELO"), "LLM_NUBE_MODELO")
+        == MODELO_NUBE_DEFECTO
+    )
 
 
 def test_langchain_y_grafo_activos_por_defecto_sin_habilitar_llm():

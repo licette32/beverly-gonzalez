@@ -121,6 +121,9 @@ def test_chat_ollama_num_ctx_num_predict_num_thread_reasoning_false() -> None:
         cliente._cadena("qwen2.5:0.5b", timeout_s=3.0)
 
     assert instancias[0].kwargs["num_ctx"] == 2048
-    assert instancias[0].kwargs["num_predict"] == 384
+    assert instancias[0].kwargs["num_predict"] == 1024
     assert instancias[0].kwargs["num_thread"] == 2
     assert instancias[0].kwargs["reasoning"] is False
+    assert instancias[0].kwargs["temperature"] == 0
+    assert instancias[0].kwargs["seed"] == 42
+    assert instancias[0].kwargs["keep_alive"] == -1

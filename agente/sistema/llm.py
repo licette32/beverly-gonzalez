@@ -51,11 +51,14 @@ from .config import (
     LLM_NIVEL1_TIMEOUT_S,
     LLM_NIVEL2_TIMEOUT_S,
     LLM_MAX_WORKERS,
+    LLM_OPTIONS_LOCAL,
+    LLM_OPTIONS_NUBE,
     LLM_PLAZO_TOTAL_S,
     LLM_PRECALENTAMIENTO_TIMEOUT_S,
     LLM_TIMEOUT_S,
 )
 from .control_flujo import ControlProceso
+from .modelos import OPCIONES_LOCAL_DEFECTO
 from .repositorio_decisiones import RegistroDecisiones, registrar_directo
 from .router import (
     CODIGOS_FALLA,
@@ -141,6 +144,25 @@ def _chatear_con_timeout(
     return cliente.chatear(modelo, esquema, mensajes)
 
 
+def _opciones_ollama(opciones: Mapping[str, Any]) -> dict[str, Any]:
+    """Traduce opciones versionadas al payload de Ollama."""
+    claves = {
+        "temperature",
+        "seed",
+        "num_ctx",
+        "num_predict",
+        "num_thread",
+        "top_p",
+        "top_k",
+        "repeat_penalty",
+        "stop",
+    }
+    salida = {clave: valor for clave, valor in opciones.items() if clave in claves}
+    if "max_tokens" in opciones:
+        salida.setdefault("num_predict", opciones["max_tokens"])
+    return salida
+
+
 class CausaJustificada(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -166,6 +188,7 @@ class AnalisisPropuesto:
     costo_usd: float | None
     duracion_ms: int
     nivel: int = 1
+    opciones: Mapping[str, Any] | None = None
     usado: bool = True
 
 
@@ -183,10 +206,13 @@ class ClienteOllama:
         base_url: str = LLM_BASE_URL,
         api_key: str = LLM_API_KEY,
         timeout_s: float = LLM_TIMEOUT_S,
+        options: Mapping[str, Any] | None = None,
     ) -> None:
         self._url = urllib.parse.urljoin(base_url.rstrip("/") + "/", "api/chat")
         self._api_key = api_key
         self._timeout_s = timeout_s
+        self._opciones = _opciones_ollama(options or {})
+        self._keep_alive = dict(options or {}).get("keep_alive")
 
     def chatear(
         self,
@@ -201,6 +227,10 @@ class ClienteOllama:
             "format": esquema,
             "messages": mensajes,
         }
+        if self._opciones:
+            cuerpo["options"] = dict(self._opciones)
+        if self._keep_alive is not None:
+            cuerpo["keep_alive"] = self._keep_alive
         cabeceras = {"Content-Type": "application/json"}
         if self._api_key:
             cabeceras["Authorization"] = f"Bearer {self._api_key}"
@@ -234,6 +264,7 @@ def _registrar_llm_precalentando(
     *,
     registro: RegistroDecisiones | None,
     correlation_id: str,
+    modelo_efectivo: str = "",
 ) -> None:
     if getattr(analizador_llm, "_llm_precalentando_registrado", False):
         return
@@ -241,14 +272,16 @@ def _registrar_llm_precalentando(
         registro,
         correlation_id=correlation_id,
         paso=PASO_ANALISIS_LLM,
-        modelo="reglas",
+        modelo=modelo_efectivo or "reglas",
         argumentos={
             "resultado": RESULTADO_LLM_PRECALENTANDO,
             "nivel": 1,
+            "modelo_efectivo": modelo_efectivo,
             "modelo_recibio_texto": False,
             "prompt_sha256": None,
             "nota_id": correlation_id,
             "prompt_version": PROMPT_VERSION,
+            "options": {"keep_alive": OPCIONES_LOCAL_DEFECTO.get("keep_alive")},
         },
     )
     analizador_llm._llm_precalentando_registrado = True
@@ -264,11 +297,16 @@ def _precalentar_ollama_sync(
     correlation_id: str,
 ) -> None:
     """POST /api/generate en segundo plano; al terminar OK _llm_listo=True."""
-    _registrar_llm_precalentando(analizador_llm, registro=registro, correlation_id=correlation_id)
+    _registrar_llm_precalentando(
+        analizador_llm,
+        registro=registro,
+        correlation_id=correlation_id,
+        modelo_efectivo=modelo,
+    )
     cuerpo = {
         "model": modelo,
         "prompt": "",
-        "keep_alive": -1,
+        "keep_alive": OPCIONES_LOCAL_DEFECTO.get("keep_alive", -1),
         "stream": False,
     }
     peticion = urllib.request.Request(
@@ -516,6 +554,9 @@ class AnalizadorLLM:
         nube_api_key: str = LLM_NUBE_API_KEY,
         nube_modelo: str = LLM_NUBE_MODELO,
         nube_timeout_s: float = LLM_NIVEL2_TIMEOUT_S,
+        # Opciones de generación versionadas (`modelos.py`).
+        opciones_local: Mapping[str, Any] | None = None,
+        opciones_nube: Mapping[str, Any] | None = None,
         # Presupuesto y control.
         max_tokens_por_llamada: int = LLM_MAX_TOKENS_POR_LLAMADA,
         max_llamadas_por_evento: int = LLM_MAX_LLAMADAS_POR_EVENTO,
@@ -535,6 +576,15 @@ class AnalizadorLLM:
         self._base_url = base_url
         self._local = host_es_local(base_url)
         self._modelo = modelo
+        self._opciones_local = dict(
+            LLM_OPTIONS_LOCAL if opciones_local is None else opciones_local
+        )
+        self._opciones_nube = dict(
+            LLM_OPTIONS_NUBE if opciones_nube is None else opciones_nube
+        )
+        max_tokens_llamada = max(1, int(max_tokens_por_llamada))
+        self._opciones_local["num_predict"] = max_tokens_llamada
+        self._opciones_nube["max_tokens"] = max_tokens_llamada
         if habilitado and LANGCHAIN_HABILITADO:
             from .llm_langchain import ClienteLangChain
 
@@ -543,9 +593,12 @@ class AnalizadorLLM:
                 base_url=base_url,
                 api_key=api_key,
                 timeout_s=timeout_s,
+                options=self._opciones_local,
             )
         else:
-            self._cliente = cliente or ClienteOllama(base_url, api_key, timeout_s)
+            self._cliente = cliente or ClienteOllama(
+                base_url, api_key, timeout_s, options=self._opciones_local
+            )
         self._costo_entrada = costo_entrada
         self._costo_salida = costo_salida
         self._timeout_s = timeout_s
@@ -565,18 +618,24 @@ class AnalizadorLLM:
                     base_url=nube_base_url,
                     api_key=nube_api_key,
                     timeout_s=nube_timeout_s,
+                    options=self._opciones_nube,
                 )
                 if nube_base_url
                 else None
             )
         else:
             self._cliente_nube = cliente_nube or (
-                ClienteOllama(nube_base_url, nube_api_key, nube_timeout_s)
+                ClienteOllama(
+                    nube_base_url,
+                    nube_api_key,
+                    nube_timeout_s,
+                    options=self._opciones_nube,
+                )
                 if nube_base_url
                 else None
             )
         # Presupuesto.
-        self._max_tokens_por_llamada = max(1, int(max_tokens_por_llamada))
+        self._max_tokens_por_llamada = max_tokens_llamada
         self._max_llamadas_por_evento = max(0, int(max_llamadas_por_evento))
         self._max_tokens_por_evento = max(0, int(max_tokens_por_evento))
         self._max_llamadas_por_hora = max(0, int(max_llamadas_por_hora))
@@ -644,6 +703,18 @@ class AnalizadorLLM:
         self._hora_llamadas.append(ahora)
         if tokens is not None:
             self._hora_tokens.append((ahora, max(0, tokens)))
+
+    def _max_tokens_prompt(self) -> int:
+        """Tokens de contexto disponibles para el prompt (sin la salida)."""
+        num_ctx = int(
+            self._opciones_local.get(
+                "num_ctx", OPCIONES_LOCAL_DEFECTO.get("num_ctx", 2048)
+            )
+        )
+        num_predict = int(
+            self._opciones_local.get("num_predict", self._max_tokens_por_llamada)
+        )
+        return max(1, num_ctx - num_predict)
 
     @staticmethod
     def _equipo_de(evento: Any) -> str:
@@ -750,6 +821,7 @@ class AnalizadorLLM:
                     "prompt_sha256": None,
                     "nota_id": correlation_id,
                     "prompt_version": PROMPT_VERSION,
+                    "options": dict(self._opciones_local),
                     **argumentos,
                 }
             registrar_directo(
@@ -845,8 +917,18 @@ class AnalizadorLLM:
         # ---- Caché por huella ----------------------------------------------
         if huella in self._cache:
             cacheada = self._cache[huella]
+            opciones_cache = dict(
+                cacheada.opciones
+                or (
+                    self._opciones_local
+                    if cacheada.nivel == 1
+                    else self._opciones_nube
+                )
+            )
             registrar(
-                PASO_ANALISIS_LLM, "cache", {"huella": huella, "nivel": cacheada.nivel},
+                PASO_ANALISIS_LLM,
+                "cache",
+                {"huella": huella, "nivel": cacheada.nivel, "options": opciones_cache},
                 modelo=cacheada.modelo, tokens=0, costo_usd=0.0, duracion_ms=0,
             )
             return cacheada
@@ -860,8 +942,8 @@ class AnalizadorLLM:
             return None
 
         mensajes = construir_mensajes(evento, evidencia, antecedentes, causas)
-        # Tope de tokens por llamada: recortar contexto si excede.
-        mensajes = _recortar_mensajes(mensajes, self._max_tokens_por_llamada)
+        # Tope del prompt reservando la salida: num_ctx - num_predict.
+        mensajes = _recortar_mensajes(mensajes, self._max_tokens_prompt())
 
         resultado_nivel1 = self._llamar_modelo(
             cliente=self._cliente,
@@ -1060,18 +1142,34 @@ class AnalizadorLLM:
         otra: resultado ``llm_ocupado`` y se sigue al nivel 0 de inmediato.
         """
         paso = PASO_ANALISIS_LLM
+        opciones = dict(self._opciones_local if nivel == 1 else self._opciones_nube)
         if cliente is None:
-            registrar(paso, "sin_cliente", {"nivel": nivel}, modelo="reglas")
+            registrar(
+                paso,
+                "sin_cliente",
+                {"nivel": nivel, "options": opciones},
+                modelo="reglas",
+            )
             return None
         # No iniciar llamada si el plazo compartido ya venció.
         if inicio_plazo.verificar(f"llamada_nivel{nivel}") or (
             control is not None and control.verificar(f"llamada_nivel{nivel}")
         ):
-            registrar(paso, "plazo_vencido", {"nivel": nivel}, modelo="reglas")
+            registrar(
+                paso,
+                "plazo_vencido",
+                {"nivel": nivel, "options": opciones},
+                modelo="reglas",
+            )
             self._nivel1_excedio_tiempo = True
             return None
         if not _adquirir_llm():
-            registrar(paso, RESULTADO_LLM_OCUPADO, {"nivel": nivel}, modelo="reglas")
+            registrar(
+                paso,
+                RESULTADO_LLM_OCUPADO,
+                {"nivel": nivel, "options": opciones},
+                modelo="reglas",
+            )
             return LLM_OCUPADO
 
         # Timeout estricto (nivel 1 local: LLM_NIVEL1_TIMEOUT_S, p. ej. 5 s),
@@ -1087,12 +1185,13 @@ class AnalizadorLLM:
             huella=huella,
             mensajes=mensajes,
             modelo_recibio_texto=True,
+            opciones=opciones,
         )
-        # Hilo secundario; NO se espera más de `tiempo`. El trabajo tardío sigue
-        # en segundo plano y se captura vía callback; nunca modifica una orden.
+        # Hilo secundario; NO se espera más de `tiempo`. El timeout se propaga
+        # al cliente para que el request HTTP se corte y libere el worker.
         try:
             futuro: Future[dict[str, Any]] = _LLM_EXECUTOR.submit(
-                cliente.chatear, modelo, esquema, mensajes
+                _chatear_con_timeout, cliente, modelo, esquema, mensajes, tiempo
             )
         except Exception as exc:
             duracion_ms = max(0, int((time.perf_counter() - inicio) * 1000))
@@ -1111,7 +1210,7 @@ class AnalizadorLLM:
             self._registrar_fallo()
             futuro.cancel()
             futuro.add_done_callback(
-                lambda f, _corr=correlation_id, _eq=equipo, _modelo=modelo, _huella=huella, _prompt=traza["prompt_sha256"]: self._salvar_tardia(
+                lambda f, _corr=correlation_id, _eq=equipo, _modelo=modelo, _huella=huella, _prompt=traza["prompt_sha256"], _opciones=opciones: self._salvar_tardia(
                     f,
                     correlation_id=_corr,
                     equipo=_eq,
@@ -1122,6 +1221,7 @@ class AnalizadorLLM:
                     prompt_sha256=_prompt,
                     costo_entrada=costo_entrada,
                     costo_salida=costo_salida,
+                    opciones=_opciones,
                 )
             )
             registrar(
@@ -1142,7 +1242,14 @@ class AnalizadorLLM:
 
         duracion_ms = max(0, int((time.perf_counter() - inicio) * 1000))
         analisis = _analisis_de_crudo(
-            crudo, modelo, causas, nivel, duracion_ms, costo_entrada, costo_salida
+            crudo,
+            modelo,
+            causas,
+            nivel,
+            duracion_ms,
+            costo_entrada,
+            costo_salida,
+            opciones=opciones,
         )
         if analisis is None:
             self._registrar_fallo()
@@ -1192,6 +1299,7 @@ class AnalizadorLLM:
         modelo_llamadas: list[str] | None = None,
     ) -> AnalisisPropuesto | None | _LlmOcupado:
         paso = PASO_ANALISIS_LLM
+        opciones = dict(self._opciones_local if nivel == 1 else self._opciones_nube)
 
         def registrar(resultado: str, argumentos: dict[str, Any], **campos: Any) -> None:
             registrar_directo(
@@ -1204,21 +1312,34 @@ class AnalizadorLLM:
                     "prompt_sha256": None,
                     "nota_id": correlation_id,
                     "prompt_version": PROMPT_VERSION,
+                    "options": dict(self._opciones_local),
                     **argumentos,
                 },
                 **campos,
             )
 
         if cliente is None:
-            registrar("sin_cliente", {"nivel": nivel}, modelo="reglas")
+            registrar(
+                "sin_cliente",
+                {"nivel": nivel, "options": opciones},
+                modelo="reglas",
+            )
             return None
         if inicio_plazo.verificar(f"llamada_nivel{nivel}") or (
             control is not None and control.verificar(f"llamada_nivel{nivel}")
         ):
-            registrar("plazo_vencido", {"nivel": nivel}, modelo="reglas")
+            registrar(
+                "plazo_vencido",
+                {"nivel": nivel, "options": opciones},
+                modelo="reglas",
+            )
             return None
         if not _adquirir_llm():
-            registrar(RESULTADO_LLM_OCUPADO, {"nivel": nivel}, modelo="reglas")
+            registrar(
+                RESULTADO_LLM_OCUPADO,
+                {"nivel": nivel, "options": opciones},
+                modelo="reglas",
+            )
             return LLM_OCUPADO
 
         traza = _campos_trazabilidad(
@@ -1226,6 +1347,7 @@ class AnalizadorLLM:
             huella=huella,
             mensajes=mensajes,
             modelo_recibio_texto=True,
+            opciones=opciones,
         )
         traza["modelo_recibio_texto"] = True
         if modelo_llamadas is not None:
@@ -1282,7 +1404,14 @@ class AnalizadorLLM:
 
         duracion_ms = max(0, int((time.perf_counter() - inicio) * 1000))
         analisis = _analisis_de_crudo(
-            crudo, modelo, causas, nivel, duracion_ms, costo_entrada, costo_salida
+            crudo,
+            modelo,
+            causas,
+            nivel,
+            duracion_ms,
+            costo_entrada,
+            costo_salida,
+            opciones=opciones,
         )
         if analisis is None:
             self._registrar_fallo()
@@ -1324,6 +1453,7 @@ class AnalizadorLLM:
         prompt_sha256: str | None,
         costo_entrada: float,
         costo_salida: float,
+        opciones: Mapping[str, Any] | None = None,
     ) -> None:
         """Respuesta tardía del LLM => sugerencia consultable; nunca modifica una orden."""
         try:
@@ -1333,7 +1463,16 @@ class AnalizadorLLM:
         if not isinstance(crudo, Mapping):
             return
         try:
-            analisis = _analisis_de_crudo(crudo, modelo, causas, nivel, 0, costo_entrada, costo_salida)
+            analisis = _analisis_de_crudo(
+                crudo,
+                modelo,
+                causas,
+                nivel,
+                0,
+                costo_entrada,
+                costo_salida,
+                opciones=opciones,
+            )
         except Exception:
             return
         if analisis is None:
@@ -1350,6 +1489,7 @@ class AnalizadorLLM:
                 "tokens_entrada": analisis.tokens_entrada, "tokens_salida": analisis.tokens_salida,
                 "costo_usd": analisis.costo_usd, "latencia_ms": analisis.duracion_ms,
                 "usado": False, "cayo_al_determinista": True,
+                "options": dict(opciones or {}),
             },
             tokens=_tokens_de(analisis),
             costo_usd=analisis.costo_usd,
@@ -1468,6 +1608,7 @@ def _campos_trazabilidad(
     huella: str,
     mensajes: Sequence[Mapping[str, Any]],
     modelo_recibio_texto: bool,
+    opciones: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "prompt_sha256": _prompt_sha256(mensajes) if modelo_recibio_texto else None,
@@ -1475,6 +1616,7 @@ def _campos_trazabilidad(
         "nota_id": correlation_id,
         "modelo_recibio_texto": modelo_recibio_texto,
         "prompt_version": PROMPT_VERSION,
+        "options": dict(opciones or {}),
     }
 
 
@@ -1486,6 +1628,8 @@ def _analisis_de_crudo(
     duracion_ms: int,
     costo_entrada: float,
     costo_salida: float,
+    *,
+    opciones: Mapping[str, Any] | None = None,
 ) -> AnalisisPropuesto | None:
     """Valida salida Pydantic + lista fija + candidatas; lo demás se descarta."""
     try:
@@ -1517,21 +1661,34 @@ def _analisis_de_crudo(
         costo_usd=costo,
         duracion_ms=max(0, int(duracion_ms)),
         nivel=nivel,
+        opciones=dict(opciones or {}),
         usado=True,
     )
 
 
-def _recortar_mensajes(mensajes: list[dict[str, Any]], max_tokens_por_llamada: int) -> list[dict[str, Any]]:
-    """Tope aproximado de tokens por llamada recortando el contenido de datos."""
-    # ~4 caracteres por token; dejar margen para salida.
-    max_chars = max(256, max_tokens_por_llamada * 3)
+def _recortar_mensajes(
+    mensajes: list[dict[str, Any]], max_tokens_prompt: int
+) -> list[dict[str, Any]]:
+    """Tope aproximado del prompt (system + user) en tokens.
+
+    El llamador pasa ``num_ctx - num_predict`` para reservar la salida. Se usa
+    ~3 caracteres por token (conservador) y se conservan los mensajes de
+    sistema; sólo se recorta el contenido de usuario hasta el tope total.
+    """
+    max_chars = max(256, max_tokens_prompt * 3)
     total = sum(len(str(m.get("content") or "")) for m in mensajes)
     if total <= max_chars:
         return mensajes
     salida = [dict(m) for m in mensajes]
+    fijos = sum(
+        len(str(m.get("content") or ""))
+        for m in salida
+        if m.get("role") != "user"
+    )
+    disponible = max(0, max_chars - fijos)
     for m in salida:
         if m.get("role") == "user" and isinstance(m.get("content"), str):
             contenido = m["content"]
-            if len(contenido) > max_chars:
-                m["content"] = contenido[:max_chars]
+            if len(contenido) > disponible:
+                m["content"] = contenido[:disponible]
     return salida

@@ -158,9 +158,11 @@ def test_chat_ollama_structured_output_json_schema() -> None:
         "model": "qwen3.5:2b",
         "base_url": "http://localhost:11434",
         "temperature": 0,
+        "seed": 42,
         "num_ctx": 2048,
-        "num_predict": 384,
+        "num_predict": 1024,
         "num_thread": 2,
+        "keep_alive": -1,
         "reasoning": False,
         "client_kwargs": {"timeout": 5.0},
     }
@@ -196,6 +198,9 @@ def test_chat_nvidia_structured_output() -> None:
         "model": "nvidia/nemotron-3.5-lightning-30b-a3b",
         "api_key": "test",
         "base_url": "http://nube.invalid",
+        "temperature": 0,
+        "seed": 42,
+        "max_completion_tokens": 1024,
     }
     assert instancias[0].schema is RespuestaAnalisis
     assert instancias[0].kwargs_salida == {"include_raw": True}

@@ -116,7 +116,10 @@ def test_precalentamiento_ok_espera_respuesta_post_correcto_y_registra_una_vez()
         }
         assert peticion["content_type"] == "application/json"
         assert len(_filas_precalentando(registro)) == 1
-        assert _filas_precalentando(registro)[0].modelo == "reglas"
+        fila = _filas_precalentando(registro)[0]
+        assert fila.modelo == "modelo-test"
+        assert fila.argumentos["modelo_efectivo"] == "modelo-test"
+        assert fila.argumentos["options"] == {"keep_alive": -1}
     finally:
         servidor.cerrar()
 
