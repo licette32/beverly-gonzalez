@@ -130,6 +130,19 @@ def _lanzar_aviso_modelo_llm() -> None:
     hilo.start()
 
 
+def _lanzar_precalentamiento_ollama(analizador_llm: AnalizadorLLM) -> None:
+    """Precalienta Ollama en segundo plano (nivel 1 local); nunca bloquea."""
+    try:
+        from .llm import precalentar_ollama
+
+        precalentar_ollama(analizador_llm)
+    except Exception as exc:
+        logging.getLogger(__name__).warning(
+            "no se pudo iniciar el precalentamiento de Ollama: %s",
+            type(exc).__name__,
+        )
+
+
 def _precalentar_grafo(analizador_llm: AnalizadorLLM) -> None:
     if not (LLM_HABILITADO and AGENTE_GRAFO):
         return
@@ -227,6 +240,7 @@ def main() -> None:
         registro=registro_decisiones,
         sugerencias=sugerencias,
     )
+    _lanzar_precalentamiento_ollama(analizador)
 
     def pendientes_totales() -> int:
         return repositorio.pendientes_sincronizar() + cola_pendientes.cantidad()

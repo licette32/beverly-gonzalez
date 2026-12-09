@@ -89,6 +89,8 @@ LLM_NIVEL1_TIMEOUT_S = float(os.getenv("LLM_NIVEL1_TIMEOUT_S", "5"))
 LLM_NIVEL2_TIMEOUT_S = float(os.getenv("LLM_NIVEL2_TIMEOUT_S", os.getenv("LLM_NUBE_TIMEOUT_S", "8")))
 # Hilos secundarios para llamadas al LLM (nunca bloquean hilo principal/latido).
 LLM_MAX_WORKERS = int(os.getenv("LLM_MAX_WORKERS", "1"))
+# Precalentamiento de Ollama en segundo plano (nivel 1 local): timeout largo.
+LLM_PRECALENTAMIENTO_TIMEOUT_S = float(os.getenv("LLM_PRECALENTAMIENTO_TIMEOUT_S", "900"))
 LLM_CIRCUITO_FALLOS = int(os.getenv("LLM_CIRCUITO_FALLOS", "3"))
 LLM_CIRCUITO_REINICIO_S = float(os.getenv("LLM_CIRCUITO_REINICIO_S", "30"))
 TRANSCRIPCION_LIMITE_S = float(os.getenv("TRANSCRIPCION_LIMITE_S", "90"))

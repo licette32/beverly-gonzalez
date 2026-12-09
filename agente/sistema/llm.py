@@ -52,6 +52,7 @@ from .config import (
     LLM_NIVEL2_TIMEOUT_S,
     LLM_MAX_WORKERS,
     LLM_PLAZO_TOTAL_S,
+    LLM_PRECALENTAMIENTO_TIMEOUT_S,
     LLM_TIMEOUT_S,
 )
 from .control_flujo import ControlProceso
@@ -79,6 +80,7 @@ PASO_ROUTER = "router"
 PASO_ALCANCE = "alcance"
 RESULTADO_OK = "ok"
 RESULTADO_LLM_OCUPADO = "llm_ocupado"
+RESULTADO_LLM_PRECALENTANDO = "llm_precalentando"
 PROMPT_VERSION = "analisis_llm_v1"
 
 if TYPE_CHECKING:
@@ -231,6 +233,111 @@ def host_es_local(base_url: str) -> bool:
     except ValueError:
         return False
     return direccion.is_private or direccion.is_loopback or direccion.is_link_local
+
+
+def _precalentar_ollama_sync(
+    analizador_llm: AnalizadorLLM,
+    *,
+    url_generate: str,
+    modelo: str,
+    timeout_s: float,
+) -> None:
+    """POST /api/generate en segundo plano; al terminar OK _llm_listo=True."""
+    cuerpo = {
+        "model": modelo,
+        "prompt": "",
+        "keep_alive": -1,
+        "stream": False,
+    }
+    peticion = urllib.request.Request(
+        url_generate,
+        data=json.dumps(cuerpo, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(peticion, timeout=max(0.001, float(timeout_s))) as respuesta:
+            respuesta.read()
+    except Exception as exc:
+        analizador_llm._llm_listo = False
+        log.warning(
+            "precalentamiento de Ollama falló (%s); nivel 1 no disponible: %s",
+            type(exc).__name__,
+            exc,
+        )
+        return
+    analizador_llm._llm_listo = True
+
+
+def precalentar_ollama(
+    analizador_llm: AnalizadorLLM,
+    *,
+    base_url: str | None = None,
+    modelo: str | None = None,
+    timeout_s: float | None = None,
+    registro: RegistroDecisiones | None = None,
+    correlation_id: str = "startup",
+) -> threading.Thread | None:
+    """Precalienta el nivel 1 local en un hilo daemon; nunca bloquea.
+
+    Si LLM_HABILITADO=true y el nivel 1 es local: POST {LLM_BASE_URL}/api/generate
+    con {"model": LLM_MODELO, "prompt": "", "keep_alive": -1, "stream": false}
+    y timeout largo (LLM_PRECALENTAMIENTO_TIMEOUT_S). Hasta que termine,
+    _llm_listo=False y el router va al nivel 0. Registra una vez
+    ``llm_precalentando``. Si falla: _llm_listo queda False y log WARNING.
+    """
+    habilitado = bool(getattr(analizador_llm, "_habilitado", False))
+    if not habilitado:
+        return None
+    url_base = (
+        base_url
+        if base_url is not None
+        else str(getattr(analizador_llm, "_base_url", LLM_BASE_URL) or LLM_BASE_URL)
+    )
+    if not host_es_local(url_base):
+        return None
+    nombre_modelo = (
+        modelo
+        if modelo is not None
+        else str(getattr(analizador_llm, "_modelo", LLM_MODELO) or LLM_MODELO)
+    )
+    espera_s = (
+        float(LLM_PRECALENTAMIENTO_TIMEOUT_S if timeout_s is None else timeout_s)
+    )
+    registro_real = registro if registro is not None else getattr(analizador_llm, "_registro", None)
+
+    analizador_llm._llm_listo = False
+    if not getattr(analizador_llm, "_llm_precalentando_registrado", False):
+        registrar_directo(
+            registro_real,
+            correlation_id=correlation_id,
+            paso=PASO_ANALISIS_LLM,
+            modelo="reglas",
+            argumentos={
+                "resultado": RESULTADO_LLM_PRECALENTANDO,
+                "nivel": 1,
+                "modelo_recibio_texto": False,
+                "prompt_sha256": None,
+                "nota_id": correlation_id,
+                "prompt_version": PROMPT_VERSION,
+            },
+        )
+        analizador_llm._llm_precalentando_registrado = True
+    log.info(RESULTADO_LLM_PRECALENTANDO)
+
+    hilo = threading.Thread(
+        target=_precalentar_ollama_sync,
+        kwargs={
+            "analizador_llm": analizador_llm,
+            "url_generate": url_base.rstrip("/") + "/api/generate",
+            "modelo": nombre_modelo,
+            "timeout_s": espera_s,
+        },
+        name="llm-precalentamiento",
+        daemon=True,
+    )
+    hilo.start()
+    return hilo
 
 
 def _serializar(valor: Any) -> Any:
@@ -479,6 +586,10 @@ class AnalizadorLLM:
         self._circuito_abierto_hasta = 0.0
         self._hora_llamadas: list[float] = []
         self._hora_tokens: list[tuple[float, int]] = []
+        # Nivel 1 disponible. Mientras el precalentamiento de Ollama corre en
+        # segundo plano _llm_listo=False y el router va al nivel 0.
+        self._llm_listo = True
+        self._llm_precalentando_registrado = False
 
     # ------------------------------------------------------------ utilidades
     def _puede_llamar(self) -> bool:
@@ -698,11 +809,11 @@ class AnalizadorLLM:
         nube_disp = self._nube_disponible() and not self._circuito_abierto()
 
         presupuesto = Presupuesto(
-            llm_habilitado=self._habilitado,
+            llm_habilitado=self._habilitado and self._llm_listo,
             restante_s=restante_s(),
             llamadas_restantes=self._max_llamadas_por_evento,
             tokens_restantes=self._max_tokens_por_evento,
-            nube_disponible=nube_disp,
+            nube_disponible=nube_disp and self._llm_listo,
             determinista_primero=determinista_primero,
             hay_fotos=hay_fotos,
         )

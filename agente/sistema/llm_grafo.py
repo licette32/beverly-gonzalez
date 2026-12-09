@@ -191,11 +191,11 @@ def _router_inicial(analizador: AnalizadorLLM, state: EstadoAnalisis) -> EstadoA
     nube_disp = analizador._nube_disponible() and not analizador._circuito_abierto()
     estado = {**state, "enlace_ok": enlace, "nube_disponible": nube_disp}
     presupuesto = Presupuesto(
-        llm_habilitado=analizador._habilitado,
+        llm_habilitado=analizador._habilitado and analizador._llm_listo,
         restante_s=_restante(analizador, state["inicio_plazo"]),
         llamadas_restantes=analizador._max_llamadas_por_evento,
         tokens_restantes=analizador._max_tokens_por_evento,
-        nube_disponible=nube_disp,
+        nube_disponible=nube_disp and analizador._llm_listo,
         determinista_primero=state.get("determinista_primero"),
         hay_fotos=bool(state.get("hay_fotos")),
     )
