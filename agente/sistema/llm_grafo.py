@@ -9,15 +9,18 @@ from typing import Any, TypedDict
 from .config import GRAFO_CHECKPOINT, POSTGRES_DSN
 from .control_flujo import ControlProceso
 from .llm import (
+    LLM_OCUPADO,
     MOTIVO_REVISION_HUMANA,
     PASO_ALCANCE,
     PASO_ANALISIS_LLM,
     PASO_ROUTER,
     PROMPT_VERSION,
+    RESULTADO_LLM_OCUPADO,
     AnalisisPropuesto,
     AnalizadorLLM,
     _codigo_causa,
     _firmas,
+    _llm_ocupado,
     _recortar_mensajes,
     construir_mensajes,
 )
@@ -252,10 +255,18 @@ def _nivel1(analizador: AnalizadorLLM, state: EstadoAnalisis) -> EstadoAnalisis:
         equipo=state.get("equipo", ""),
         modelo_llamadas=state.get("modelo_llamadas"),
     )
-    return {**state, "nivel1_resultado": resultado, "nivel1_llamado": True}
+    ocupado = resultado is LLM_OCUPADO
+    return {
+        **state,
+        "nivel1_resultado": None if ocupado else resultado,
+        "nivel1_llamado": not ocupado,
+        "llm_ocupado": ocupado,
+    }
 
 
 def _router_nivel2(analizador: AnalizadorLLM, state: EstadoAnalisis) -> EstadoAnalisis:
+    if state.get("llm_ocupado"):
+        return {**state, "resultado": None, "siguiente": "fallback"}
     resultado_nivel1 = state.get("nivel1_resultado")
     nivel1_primero = resultado_nivel1.prioridad[0] if resultado_nivel1 and resultado_nivel1.prioridad else None
     nivel1_fallo = resultado_nivel1 is None
@@ -316,6 +327,9 @@ def _nivel2(analizador: AnalizadorLLM, state: EstadoAnalisis) -> EstadoAnalisis:
         equipo=state.get("equipo", ""),
         modelo_llamadas=state.get("modelo_llamadas"),
     )
+    ocupado = resultado is LLM_OCUPADO
+    if ocupado:
+        return {**state, "resultado": None, "llm_ocupado": True}
     return {**state, "nivel2_resultado": resultado, "nivel2_llamado": True}
 
 
@@ -330,6 +344,9 @@ def _fusion(analizador: AnalizadorLLM, state: EstadoAnalisis) -> EstadoAnalisis:
     determinista_primero = state.get("determinista_primero")
     resultado_nivel1 = state.get("nivel1_resultado")
     huella = state.get("huella", "")
+
+    if state.get("llm_ocupado"):
+        return {**state, "resultado": None}
 
     if state.get("nivel2_llamado"):
         _registrar(analizador, state, PASO_ROUTER, "nivel_2", {"nivel": 2, "huella": huella}, modelo="reglas")
@@ -470,6 +487,13 @@ def analizar_grafo(
                 "modelo_recibio_texto": False, "prompt_sha256": None,
             },
             modelo=analizador._modelo,
+        )
+        return None
+    # Si ya hay una llamada al modelo en curso (worker ocupado): no encolar otra.
+    if _llm_ocupado():
+        _registrar(
+            analizador, estado, PASO_ANALISIS_LLM, RESULTADO_LLM_OCUPADO,
+            {"nivel": 1}, modelo="reglas",
         )
         return None
     config: dict[str, Any] = {"recursion_limit": GRAFO_RECURSION_LIMIT}

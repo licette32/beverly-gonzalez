@@ -78,6 +78,7 @@ PASO_ANALISIS_LLM = "analisis_llm"
 PASO_ROUTER = "router"
 PASO_ALCANCE = "alcance"
 RESULTADO_OK = "ok"
+RESULTADO_LLM_OCUPADO = "llm_ocupado"
 PROMPT_VERSION = "analisis_llm_v1"
 
 if TYPE_CHECKING:
@@ -94,6 +95,42 @@ _LLM_CALL_EXECUTOR = ThreadPoolExecutor(
     max_workers=max(1, int(LLM_MAX_WORKERS)),
     thread_name_prefix="llm-call",
 )
+
+# --- Llamada al modelo en curso (worker ocupado) ---------------------------
+# Contador thread-safe de llamadas al modelo en curso. Si ya hay una en curso
+# (worker ocupado) NO se encola otra: se cae al nivel 0 de inmediato.
+_LLM_EN_CURSO = 0
+_LLM_EN_CURSO_LOCK = threading.Lock()
+
+
+def _llm_ocupado() -> bool:
+    with _LLM_EN_CURSO_LOCK:
+        return _LLM_EN_CURSO > 0
+
+
+def _adquirir_llm() -> bool:
+    """Reserva atómicamente un worker; False si ya hay una llamada en curso."""
+    global _LLM_EN_CURSO
+    with _LLM_EN_CURSO_LOCK:
+        if _LLM_EN_CURSO > 0:
+            return False
+        _LLM_EN_CURSO = 1
+        return True
+
+
+def _liberar_llm() -> None:
+    global _LLM_EN_CURSO
+    with _LLM_EN_CURSO_LOCK:
+        _LLM_EN_CURSO = max(0, _LLM_EN_CURSO - 1)
+
+
+class _LlmOcupado:
+    """Sentinela: la llamada no se encoló porque hay otra en curso."""
+
+    __slots__ = ()
+
+
+LLM_OCUPADO = _LlmOcupado()
 
 
 def _chatear_con_timeout(
@@ -727,6 +764,10 @@ class AnalizadorLLM:
             control=control,
         )
 
+        # ---- Llamada no encolada (worker ocupado) => nivel 0 de inmediato --
+        if resultado_nivel1 is LLM_OCUPADO:
+            return None
+
         # ---- Escalar a nivel 2 (nube) --------------------------------------
         nivel1_primero = resultado_nivel1.prioridad[0] if (resultado_nivel1 and resultado_nivel1.prioridad) else None
         nivel1_fallo = resultado_nivel1 is None
@@ -764,6 +805,8 @@ class AnalizadorLLM:
                 control=control,
             )
             registrar(PASO_ROUTER, "nivel_2", {"nivel": 2, "huella": huella}, modelo="reglas")
+            if resultado_nivel2 is LLM_OCUPADO:
+                return None
             if resultado_nivel2 is not None:
                 self._cache[huella] = resultado_nivel2
                 return resultado_nivel2
@@ -891,12 +934,14 @@ class AnalizadorLLM:
         inicio_plazo: ControlProceso,
         control: ControlProceso | None,
         equipo: str = "",
-    ) -> AnalisisPropuesto | None:
+    ) -> AnalisisPropuesto | None | _LlmOcupado:
         """Llamada al modelo en HILO SECUNDARIO con timeout estricto.
 
         No bloquea el hilo principal ni el latido. Si no responde a tiempo:
         se publica el resultado determinista (nivel 0) y la respuesta tardía se
         guarda como sugerencia. La salida inválida se descarta y cae a nivel 0.
+        Si ya hay una llamada al modelo en curso (worker ocupado) NO se encola
+        otra: resultado ``llm_ocupado`` y se sigue al nivel 0 de inmediato.
         """
         paso = PASO_ANALISIS_LLM
         if cliente is None:
@@ -909,6 +954,10 @@ class AnalizadorLLM:
             registrar(paso, "plazo_vencido", {"nivel": nivel}, modelo="reglas")
             self._nivel1_excedio_tiempo = True
             return None
+        # Si ya hay una llamada en curso (worker ocupado): no encolar otra.
+        if not _adquirir_llm():
+            registrar(paso, RESULTADO_LLM_OCUPADO, {"nivel": nivel}, modelo="reglas")
+            return LLM_OCUPADO
 
         # Timeout estricto (nivel 1 local: LLM_NIVEL1_TIMEOUT_S, p. ej. 5 s),
         # además acotado por el presupuesto compartido del plazo.
@@ -926,9 +975,19 @@ class AnalizadorLLM:
         )
         # Hilo secundario; NO se espera más de `tiempo`. El trabajo tardío sigue
         # en segundo plano y se captura vía callback; nunca modifica una orden.
-        futuro: Future[dict[str, Any]] = _LLM_EXECUTOR.submit(
-            cliente.chatear, modelo, esquema, mensajes
-        )
+        try:
+            futuro: Future[dict[str, Any]] = _LLM_EXECUTOR.submit(
+                cliente.chatear, modelo, esquema, mensajes
+            )
+        except Exception as exc:
+            duracion_ms = max(0, int((time.perf_counter() - inicio) * 1000))
+            _liberar_llm()
+            registrar(
+                paso, "error", {**traza, "nivel": nivel, "detalle": type(exc).__name__},
+                modelo=modelo, duracion_ms=duracion_ms,
+            )
+            return None
+        futuro.add_done_callback(lambda _f: _liberar_llm())
         try:
             crudo = futuro.result(timeout=tiempo)
         except FuturesTimeoutError:
@@ -1016,7 +1075,7 @@ class AnalizadorLLM:
         control: ControlProceso | None,
         equipo: str = "",
         modelo_llamadas: list[str] | None = None,
-    ) -> AnalisisPropuesto | None:
+    ) -> AnalisisPropuesto | None | _LlmOcupado:
         paso = PASO_ANALISIS_LLM
 
         def registrar(resultado: str, argumentos: dict[str, Any], **campos: Any) -> None:
@@ -1043,6 +1102,10 @@ class AnalizadorLLM:
         ):
             registrar("plazo_vencido", {"nivel": nivel}, modelo="reglas")
             return None
+        # Si ya hay una llamada en curso (worker ocupado): no encolar otra.
+        if not _adquirir_llm():
+            registrar(RESULTADO_LLM_OCUPADO, {"nivel": nivel}, modelo="reglas")
+            return LLM_OCUPADO
 
         traza = _campos_trazabilidad(
             correlation_id=correlation_id,
@@ -1058,9 +1121,19 @@ class AnalizadorLLM:
         tiempo = max(0.001, float(timeout_s))
         restante_total = max(0.001, inicio_plazo.limite_s - inicio_plazo.transcurrido_s())
         tiempo = min(tiempo, restante_total)
-        futuro_modelo: Future[dict[str, Any]] = _LLM_CALL_EXECUTOR.submit(
-            _chatear_con_timeout, cliente, modelo, esquema, mensajes, tiempo
-        )
+        try:
+            futuro_modelo: Future[dict[str, Any]] = _LLM_CALL_EXECUTOR.submit(
+                _chatear_con_timeout, cliente, modelo, esquema, mensajes, tiempo
+            )
+        except Exception as exc:
+            duracion_ms = max(0, int((time.perf_counter() - inicio) * 1000))
+            _liberar_llm()
+            registrar(
+                "error", {**traza, "nivel": nivel, "detalle": type(exc).__name__},
+                modelo=modelo, duracion_ms=duracion_ms,
+            )
+            return None
+        futuro_modelo.add_done_callback(lambda _f: _liberar_llm())
         try:
             crudo = futuro_modelo.result(timeout=tiempo)
         except FuturesTimeoutError:
