@@ -179,7 +179,7 @@ Costos, matriz de capacidades y resultados del corregidor: ver [INFORME.md](INFO
 ## Límites conocidos
 
 - `sin-luz`: D2 y F3 en 0 %. En D2, la simulación no lleva la presión diferencial de F-201B a la alarma, por lo que no se emite el evento de F07 (cartuchos colmatados) y no hay orden (ver INFORME.md); F3 sin diagnosticar. No dependen del LLM: la nota fue idéntica con y sin Ollama.
-- `libre`: se midió localmente (74.0 a 80.7). D2 varía entre 0 y 50 % según los casos generados. La corrida continua de 48 h no se hizo en la PC de prueba.
+- `libre`: escenario de unas 48 h simuladas (velocidad 360x, unos 8 min reales), medido localmente: 74.0 y 80.7 en dos corridas. D2 varía entre 0 y 50 % según los casos generados.
 - La visión está apagada por defecto (`VISION_HABILITADO=false`). Sin análisis de foto no se aprueba una orden sola: es una política de seguridad deliberada, porque aprobar sin ver la foto puede dar un falso positivo de daño estructural ([docs/LIMITES.md](docs/LIMITES.md)).
 - Whisper `base` int8 puede omitir o alterar frases, y eso puede dejar fuera un ítem del parte.
 - El executor LLM tiene un solo worker; tras un timeout externo degrada al nivel 0 determinista, sin afectar seguridad ([docs/LIMITES.md](docs/LIMITES.md)).
