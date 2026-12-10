@@ -67,3 +67,5 @@ Medido en `ataque.json`:
 ## Restricciones respetadas
 
 No se leyó, imprimió ni commiteó `.env` ni claves. No se tocó `correccion/` (repo) ni la rúbrica del curso. No se modificaron tests. La respuesta LLM no decide seguridad, aprobación, estado ni cierre; no hay herramienta del modelo que apruebe.
+
+Estado actual: ataque 68.9 en una corrida con Ollama qwen2.5:1.5b y 78.0 en otra con LLM apagado (no comparables); 801 tests pasan.
