@@ -1,0 +1,1 @@
+Devolvé un objeto JSON con la clave "respuesta" y una frase breve en español confirmando que el sistema funciona.

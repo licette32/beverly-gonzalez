@@ -1,0 +1,1 @@
+Analizá la foto de una planta industrial. Devolvé JSON conforme al esquema. Marcá dano_estructural_grave=true solo si hay evidencia visual clara de daño estructural grave, fuga activa desde ruptura, niple roto o pared de línea dañada. No inventes valores ni citas. Si no está claro, usá false. Asigná tag/variable/fila si podés inferirlo sin duda; si no, null.

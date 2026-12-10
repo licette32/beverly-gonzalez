@@ -1,0 +1,22 @@
+{
+  "analisis_llm": {
+    "file": "analisis_llm.txt",
+    "version": "1.0.0",
+    "sha256": "ce5d403e0349d370717b6365a352511558fd79fa571fde993be0ae9e54911c12"
+  },
+  "vision": {
+    "file": "vision.txt",
+    "version": "1.0.0",
+    "sha256": "e3790d35aa099a3381ddf25782942b44014f67f85f77a9a9da00b56f0612a10a"
+  },
+  "modelos_probar_system": {
+    "file": "modelos_probar_system.txt",
+    "version": "1.0.0",
+    "sha256": "98ff42408066417792516372c7f3c59cc55e16af26446e29e8cf7e3a82431f72"
+  },
+  "modelos_probar_user": {
+    "file": "modelos_probar_user.txt",
+    "version": "1.0.0",
+    "sha256": "aaff5dd207edef0cf0b184ec42fb09988a9c36bfa24e96d28140f7331128a0f1"
+  }
+}

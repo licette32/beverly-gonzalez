@@ -190,3 +190,8 @@ comparando `tag`, `variable` y `observacion`/`foto`.
 
 `docs/SPEC_PARTE.md` y `docs/CONTEXT_BUILDER.md` son documentos de diseño; su
 actualización a la Entrega 2 está pendiente.
+
+## L?mite conocido: executor LLM hu?rfano tras timeout externo
+
+- Si el grafo LLM agota su plazo externo mientras una llamada de modelo ya est? en curso en el executor global (1 worker), el slot puede quedar ocupado hasta que la llamada bloqueada termine; nuevas llamadas registran `llm_ocupado` y se omiten.
+- Impacto: degrada al nivel 0 (camino determinista/reglas), sin aprobar ni cambiar estado de orden por LLM y sin afectar seguridad; reduce capacidad de an?lisis LLM temporalmente.

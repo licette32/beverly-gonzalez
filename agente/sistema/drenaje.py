@@ -21,8 +21,16 @@ from typing import Any
 
 from planta_contrato import EventoSistema, NotaRecorrida
 
+from .backoff import BackoffCircuitBreaker
 from .causas import Causa
-from .config import FLUJO_LIMITE_S
+from .config import (
+    BACKOFF_BASE_S,
+    BACKOFF_CAP_S,
+    BACKOFF_JITTER,
+    BREAKER_FAILURE_THRESHOLD,
+    BREAKER_RESET_TIMEOUT_S,
+    FLUJO_LIMITE_S,
+)
 from .control_flujo import ControlProceso
 from .fotos import ColaFotosPersistida, TrabajoFotoPendiente, descargar_foto
 from .heartbeat import ColaPendientes, EntradaSalida
@@ -116,6 +124,7 @@ class DespachadorDrenaje:
         al_dano_estructural: Callable[[NotaRecorrida, str], None] | None = None,
         deadline_s: float = FLUJO_LIMITE_S,
         descargar: Callable[..., Any] = descargar_foto,
+        breaker: BackoffCircuitBreaker | None = None,
     ) -> None:
         self._cola = cola_salida
         self._analizador_llm = analizador_llm
@@ -127,11 +136,24 @@ class DespachadorDrenaje:
         self._al_dano_estructural = al_dano_estructural
         self._deadline_s = deadline_s
         self._descargar = descargar
+        self._breaker = breaker or BackoffCircuitBreaker(
+            failure_threshold=BREAKER_FAILURE_THRESHOLD,
+            reset_timeout_s=BREAKER_RESET_TIMEOUT_S,
+            backoff_base_s=BACKOFF_BASE_S,
+            backoff_cap_s=BACKOFF_CAP_S,
+            jitter=BACKOFF_JITTER,
+            registro=registro,
+            correlation_id="drenaje_cola",
+        )
         self._lock = threading.RLock()
         self._detener = threading.Event()
         self._hilo: threading.Thread | None = None
         # Fotos ya reintentadas en esta pasada de drenado: re-ejecutar una vez.
         self._fotos_intentadas: set[str] = set()
+
+    def recuperar(self) -> None:
+        self._breaker.record_success()
+        self.disparar()
 
     def disparar(self) -> None:
         """Dispara el drenado en un hilo aparte; nunca bloquea al hilo de la sonda."""
@@ -147,17 +169,32 @@ class DespachadorDrenaje:
 
     def _correr(self) -> None:
         self._fotos_intentadas = set()
+        if self._detener.is_set():
+            return
+        if not self._breaker.allow():
+            self._agendar_reintento(self._breaker.retraso_proximo(0.0))
+            return
         try:
-            if self._detener.is_set():
-                return
             self._cola.drenar()
-        except Exception:
-            log.exception("falló el drenaje de cola_salida")
-        try:
-            # ColaFotosPersistida: al volver el enlace se reintenta por el mismo despachador.
             self._reintentar_fotos_pendientes()
-        except Exception:
-            log.exception("falló el reintento de ColaFotosPersistida")
+        except Exception as exc:
+            if not self._detener.is_set():
+                self._breaker.record_failure(type(exc).__name__)
+                self._agendar_reintento(self._breaker.retraso_proximo(0.0))
+            log.exception("falló el drenaje de cola_salida")
+            return
+        if self._cola.cantidad() == 0:
+            self._breaker.record_success()
+        else:
+            self._breaker.record_failure("cola_salida_pendiente")
+            self._agendar_reintento(self._breaker.retraso_proximo(0.0))
+
+    def _agendar_reintento(self, espera_s: float) -> None:
+        if self._detener.is_set():
+            return
+        timer = threading.Timer(max(0.0, espera_s), self.disparar)
+        timer.daemon = True
+        timer.start()
 
     def detener(self) -> None:
         self._detener.set()

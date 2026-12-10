@@ -3,13 +3,24 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
+import secrets
 import sys
 import time
 from typing import Any
 
 from planta_contrato import EstadoOrden
 
-from sistema.config import MQTT_HOST, MQTT_PORT, POSTGRES_DSN, SISTEMA
+from sistema.config import (
+    LLM_API_KEY,
+    LLM_BASE_URL,
+    LLM_MODELO,
+    MQTT_HOST,
+    MQTT_PORT,
+    OPERADOR_MAX,
+    POSTGRES_DSN,
+    SISTEMA,
+)
 from sistema.control_flujo import ControlProceso
 from sistema.habilita import (
     ErrorHabilita,
@@ -20,6 +31,7 @@ from sistema.habilita import (
     motivo_sugerido,
 )
 from sistema.heartbeat import RUTA_COLA_SALIDA
+from sistema.llm import AnalizadorLLM
 from sistema.mqtt import ClienteMQTT
 from sistema.ordenes import ErrorEstadoEsperado, publicar_orden
 from sistema.repositorio_cierres import RepositorioCierresPostgres
@@ -51,6 +63,8 @@ ACCIONES = {
     "certificar": Accion.certificar,
     "observar": Accion.observar,
 }
+
+COMANDOS_AUTH = {"aprobar", "rechazar", "cerrar", "certificar"}
 
 
 def _banderas_de_cierres(
@@ -84,6 +98,7 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="python -m sistema.cli")
     comun = argparse.ArgumentParser(add_help=False)
     comun.add_argument("--por", help="nombre del operador")
+    comun.add_argument("--token", help="token de autorización")
     subcomandos = parser.add_subparsers(dest="comando", required=True)
 
     subcomandos.add_parser("aprobar", parents=[comun]).add_argument("orden_id")
@@ -100,6 +115,13 @@ def _parser() -> argparse.ArgumentParser:
     observar.add_argument("orden_id")
     observar.add_argument("--motivo")
     observar.add_argument("--desde-habilita", action="store_true")
+    subcomandos.add_parser("metricas")
+    traza = subcomandos.add_parser("traza")
+    traza.add_argument("correlation_id")
+    modelos = subcomandos.add_parser("modelos")
+    modelos_subcomandos = modelos.add_subparsers(dest="modelos_comando", required=True)
+    modelos_subcomandos.add_parser("probar")
+    subcomandos.add_parser("reindexar")
     subcomandos.add_parser("cierre").add_argument("orden_id")
     habilita = subcomandos.add_parser("habilita")
     habilita.add_argument("orden_id")
@@ -120,8 +142,55 @@ def main(
 ) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
+    if args.comando == "modelos":
+        if args.modelos_comando == "probar":
+            analizador = AnalizadorLLM(
+                habilitado=True,
+                base_url=LLM_BASE_URL,
+                api_key=LLM_API_KEY,
+                modelo=LLM_MODELO,
+                agrafo=False,
+                nube_base_url="",
+                registro=registro,
+            )
+            resultado = analizador.probar_contrato()
+            print(json.dumps(resultado, ensure_ascii=False, indent=2, default=str))
+            if not resultado["apto"]:
+                print(resultado["aviso"], file=sys.stderr)
+            return 0
+        parser.error(f"comando modelos desconocido: {args.modelos_comando}")
+    if args.comando == "reindexar":
+        if not POSTGRES_DSN:
+            print("POSTGRES_DSN no configurado", file=sys.stderr)
+            return 1
+        from sistema.indexar import reindexar
+
+        try:
+            total = reindexar()
+        except Exception as exc:
+            print(f"error durante reindexación: {exc}", file=sys.stderr)
+            return 1
+        print(json.dumps({"reindexados": total}, ensure_ascii=False))
+        return 0
     if registro is None and POSTGRES_DSN:
         registro = RepositorioDecisionesPostgres(POSTGRES_DSN)
+    if args.comando == "metricas":
+        from sistema.metricas import METRICAS
+
+        print(json.dumps(METRICAS.snapshot(), ensure_ascii=False, indent=2, default=str))
+        return 0
+    if args.comando == "traza":
+        from sistema.traza import reconstruir_traza
+
+        print(
+            json.dumps(
+                reconstruir_traza(args.correlation_id, registro),
+                ensure_ascii=False,
+                indent=2,
+                default=str,
+            )
+        )
+        return 0
     if args.comando == "sugerencias":
         sugerencias = Sugerencias(ruta=RUTA_COLA_SALIDA)
         try:
@@ -132,17 +201,35 @@ def main(
         return 0
     if args.comando not in {"cierre", "habilita", "sugerencias"} and not args.por:
         parser.error("--por es obligatorio")
-    if args.comando == "observar" and not (
-        getattr(args, "motivo", None) or getattr(args, "desde_habilita", False)
-    ):
-        print("observar requiere --motivo o --desde-habilita", file=sys.stderr)
-        return 1
+    if args.comando not in {"cierre", "habilita", "sugerencias"} and len(
+        args.por or ""
+    ) > OPERADOR_MAX:
+        parser.error(f"--por no puede exceder {OPERADOR_MAX} caracteres")
     log.info(
         "cli comando=%s orden=%s por=%s",
         args.comando,
         args.orden_id,
         getattr(args, "por", None),
     )
+    token_esperado = os.environ.get("CLI_AUTH_TOKEN", "").strip()
+    auth_requerida = bool(token_esperado)
+    if args.comando in COMANDOS_AUTH:
+        if auth_requerida:
+            if not getattr(args, "token", None):
+                parser.error("--token es obligatorio porque CLI_AUTH_TOKEN está definido")
+            if not secrets.compare_digest(args.token, token_esperado):
+                print("token de autorización inválido", file=sys.stderr)
+                return 1
+        else:
+            log.warning(
+                "CLI_AUTH_TOKEN no definido; comando %s sin autenticación",
+                args.comando,
+            )
+    if args.comando == "observar" and not (
+        getattr(args, "motivo", None) or getattr(args, "desde_habilita", False)
+    ):
+        print("observar requiere --motivo o --desde-habilita", file=sys.stderr)
+        return 1
 
     if args.comando == "cierre":
         if repositorio_cierres is None:
@@ -317,6 +404,9 @@ def main(
 
         estado = publicada.estado if publicada is not None else nueva.estado
         argumentos: dict[str, object] = {"len_por": len(args.por)}
+        if auth_requerida and args.comando in COMANDOS_AUTH:
+            argumentos["operador"] = args.por
+            argumentos["autenticado"] = True
         if motivo is not None:
             argumentos["len_motivo"] = len(motivo)
         if habilita is not None:

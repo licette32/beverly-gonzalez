@@ -6,7 +6,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-from .config import FLUJO_LIMITE_S, UMBRAL_LOOP_PASOS
+from .config import CUOTA_FANOUT, FLUJO_LIMITE_S, UMBRAL_LOOP_PASOS
 from .repositorio_decisiones import (
     MODELO_CONTROL,
     RegistroDecisiones,
@@ -31,6 +31,7 @@ class ControlProceso:
     registro: RegistroDecisiones | None = None
     limite_s: float = FLUJO_LIMITE_S
     umbral: int = UMBRAL_LOOP_PASOS
+    max_fanout: int = CUOTA_FANOUT
     inicio: float = field(default_factory=time.monotonic)
     reloj: Callable[[], float] = time.monotonic
     deadline_registrado: bool = False
@@ -91,6 +92,22 @@ class ControlProceso:
             paso="loop",
             modelo=MODELO_CONTROL,
             argumentos={"clave": clave, "repeticiones": repeticiones},
+        )
+        return True
+
+    def verificar_fanout(self, etapa: str, cantidad: int) -> bool:
+        if cantidad <= self.max_fanout:
+            return False
+        registrar_directo(
+            self.registro,
+            correlation_id=self.correlation_id,
+            paso="fanout",
+            modelo=MODELO_CONTROL,
+            argumentos={
+                "etapa": etapa,
+                "cantidad": max(0, int(cantidad)),
+                "maximo": self.max_fanout,
+            },
         )
         return True
 

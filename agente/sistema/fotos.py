@@ -9,15 +9,27 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 
+from PIL import Image, ImageOps, UnidentifiedImageError
 from planta_contrato import NotaRecorrida
 
-from .config import PHOTO_INTENTOS, PHOTO_TIMEOUT_S, PLANTA_BASE_URL
+from .config import (
+    FOTO_MAX_BYTES,
+    FOTO_MAX_PIXELES,
+    FOTO_MAX_PX,
+    FOTO_MAX_PX_VISION,
+    PHOTO_INTENTOS,
+    PHOTO_TIMEOUT_S,
+    PLANTA_BASE_URL,
+    URL_MAX,
+)
+from .limites import Limite, leer_limitado
 from .parte import ItemParte
 
+Image.MAX_IMAGE_PIXELS = FOTO_MAX_PIXELES
 log = logging.getLogger(__name__)
 TAG_SIN_EQUIPO = "SIN-EQUIPO"
 RUTA_COLA_FOTOS = Path(
@@ -40,6 +52,8 @@ class Foto:
     url: str
     ruta: Path | None = None
     error: str | None = None
+    limitada: bool = False
+    motivo_limite: str | None = None
 
 
 @dataclass(frozen=True)
@@ -61,7 +75,91 @@ def _sufijo(url: str) -> str:
     return ".jpg"
 
 
-def descargar_foto(nota_id: str, foto_url: str, timeout_s: float | None = None) -> Foto:
+def _firma_imagen(datos: bytes) -> bool:
+    return (
+        datos.startswith(b"\xff\xd8\xff")
+        or datos.startswith(b"\x89PNG\r\n\x1a\n")
+        or datos.startswith(b"GIF87a")
+        or datos.startswith(b"GIF89a")
+        or datos.startswith(b"BM")
+        or (
+            datos.startswith(b"RIFF")
+            and datos[8:12] == b"WEBP"
+        )
+    )
+
+
+def _preparar_imagen(
+    origen: Path,
+    nota_id: str,
+    *,
+    max_px: int,
+    max_px_vision: int,
+    max_pixeles: int,
+    al_limitar: Callable[[Limite], None] | None,
+) -> tuple[Path, bool, str | None]:
+    with Image.open(origen) as imagen:
+        formato = imagen.format
+        ancho, alto = imagen.size
+        if formato is None:
+            raise ValueError("formato de imagen no permitido")
+        if ancho <= 0 or alto <= 0:
+            raise ValueError("dimensiones de imagen inválidas")
+        if ancho * alto > max_pixeles:
+            raise ValueError("imagen excede el máximo de píxeles")
+        reducida = max(ancho, alto) > max_px
+        imagen.verify()
+
+    with Image.open(origen) as imagen:
+        if imagen.format == "JPEG":
+            imagen.draft("RGB", (max_px_vision, max_px_vision))
+        imagen = ImageOps.exif_transpose(imagen)
+        imagen = imagen.convert("RGB")
+        if max(imagen.size) > max_px_vision:
+            imagen.thumbnail(
+                (max_px_vision, max_px_vision), Image.Resampling.LANCZOS
+            )
+        archivo = tempfile.NamedTemporaryFile(
+            prefix=f"{nota_id}-foto-", suffix=".jpg", delete=False
+        )
+        archivo.close()
+        try:
+            imagen.save(archivo.name, "JPEG", quality=85, optimize=True)
+        except Exception:
+            Path(archivo.name).unlink(missing_ok=True)
+            raise
+    motivo = "foto_dimensiones" if reducida else None
+    if motivo is not None and al_limitar is not None:
+        al_limitar(
+            Limite(
+                motivo,
+                f"{ancho}x{alto}",
+                {"ancho": ancho, "alto": alto, "maximo_px": max_px},
+            )
+        )
+    return Path(archivo.name), reducida, motivo
+
+
+def descargar_foto(
+    nota_id: str,
+    foto_url: str,
+    timeout_s: float | None = None,
+    *,
+    max_bytes: int = FOTO_MAX_BYTES,
+    max_px: int = FOTO_MAX_PX,
+    max_px_vision: int = FOTO_MAX_PX_VISION,
+    max_pixeles: int = FOTO_MAX_PIXELES,
+    al_limitar: Callable[[Limite], None] | None = None,
+) -> Foto:
+    if len(foto_url) > URL_MAX:
+        if al_limitar is not None:
+            al_limitar(Limite("url_foto", f"{len(foto_url)}>{URL_MAX}"))
+        return Foto(
+            nota_id=nota_id,
+            url=foto_url,
+            ruta=None,
+            error="url de foto excede el límite",
+        )
     url = urllib.parse.urljoin(PLANTA_BASE_URL, foto_url)
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
     timeout = PHOTO_TIMEOUT_S if timeout_s is None else timeout_s
@@ -70,7 +168,31 @@ def descargar_foto(nota_id: str, foto_url: str, timeout_s: float | None = None) 
     for intento in range(1, intentos + 1):
         try:
             with opener.open(url, timeout=timeout) as respuesta:
-                datos = respuesta.read()
+                datos, truncado = leer_limitado(respuesta, max_bytes)
+            if truncado:
+                if al_limitar is not None:
+                    al_limitar(
+                        Limite(
+                            "foto_bytes",
+                            f">{max_bytes}",
+                            {"maximo": max_bytes},
+                        )
+                    )
+                return Foto(
+                    nota_id=nota_id,
+                    url=foto_url,
+                    ruta=None,
+                    error="la foto excede el tamaño máximo",
+                    limitada=True,
+                    motivo_limite="foto_bytes",
+                )
+            if not _firma_imagen(datos):
+                return Foto(
+                    nota_id=nota_id,
+                    url=foto_url,
+                    ruta=None,
+                    error="la foto no tiene una firma JPEG/PNG válida",
+                )
             archivo = tempfile.NamedTemporaryFile(
                 prefix=f"{nota_id}-foto-",
                 suffix=_sufijo(foto_url),
@@ -78,7 +200,38 @@ def descargar_foto(nota_id: str, foto_url: str, timeout_s: float | None = None) 
             )
             with archivo:
                 archivo.write(datos)
-            return Foto(nota_id=nota_id, url=foto_url, ruta=Path(archivo.name))
+            ruta_original = Path(archivo.name)
+            try:
+                ruta, limitada, motivo = _preparar_imagen(
+                    ruta_original,
+                    nota_id,
+                    max_px=max_px,
+                    max_px_vision=max_px_vision,
+                    max_pixeles=max_pixeles,
+                    al_limitar=al_limitar,
+                )
+            finally:
+                ruta_original.unlink(missing_ok=True)
+            return Foto(
+                nota_id=nota_id,
+                url=foto_url,
+                ruta=ruta,
+                limitada=limitada,
+                motivo_limite=motivo,
+            )
+        except (
+            Image.DecompressionBombError,
+            UnidentifiedImageError,
+            ValueError,
+            EOFError,
+            SyntaxError,
+        ) as exc:
+            return Foto(
+                nota_id=nota_id,
+                url=foto_url,
+                ruta=None,
+                error=f"la foto no es válida: {exc}",
+            )
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
             ultimo = exc
             log.warning(
@@ -99,9 +252,29 @@ def descargar_foto(nota_id: str, foto_url: str, timeout_s: float | None = None) 
 
 
 def descargar_fotos(
-    nota_id: str, fotos: Sequence[str], timeout_s: float | None = None
+    nota_id: str,
+    fotos: Sequence[str],
+    timeout_s: float | None = None,
+    *,
+    max_bytes: int = FOTO_MAX_BYTES,
+    max_px: int = FOTO_MAX_PX,
+    max_px_vision: int = FOTO_MAX_PX_VISION,
+    max_pixeles: int = FOTO_MAX_PIXELES,
+    al_limitar: Callable[[Limite], None] | None = None,
 ) -> list[Foto]:
-    return [descargar_foto(nota_id, url, timeout_s) for url in fotos]
+    return [
+        descargar_foto(
+            nota_id,
+            url,
+            timeout_s,
+            max_bytes=max_bytes,
+            max_px=max_px,
+            max_px_vision=max_px_vision,
+            max_pixeles=max_pixeles,
+            al_limitar=al_limitar,
+        )
+        for url in fotos
+    ]
 
 
 @dataclass(frozen=True)

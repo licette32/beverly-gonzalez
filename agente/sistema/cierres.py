@@ -12,7 +12,13 @@ from pydantic import BaseModel
 from planta_contrato import EstadoOrden, NotaCierre, OrdenSistema, Topicos
 
 from . import audio
-from .config import TRANSCRIPCION_LIMITE_S
+from .config import NOTA_TEXTO_MAX, TRANSCRIPCION_LIMITE_S
+from .limites import (
+    Limite,
+    avisar_limites,
+    limitar_cierre,
+    recortar_texto,
+)
 from .ordenes import RepositorioOrdenes
 from .repositorio_decisiones import (
     RegistroDecisiones,
@@ -82,7 +88,19 @@ def aplicar_cierre(
         return ejecutada
 
     return medir_y_registrar(
-        registro, correlation_de_orden(orden), "aplicar_cierre", aplicar
+        registro,
+        correlation_de_orden(orden),
+        "aplicar_cierre",
+        aplicar,
+        argumentos={
+            "cierre_id": nota.id,
+            "nota_id": nota.id,
+            "orden_id": orden.id,
+            "evento_ids": list(orden.evento_ids),
+            "estado": EstadoOrden.ejecutada.value,
+            "empresa": nota.empresa,
+            "tecnico": nota.tecnico,
+        },
     )
 
 
@@ -102,6 +120,14 @@ class ManejadorCierres:
         self._registro = registro
 
     def __call__(self, nota: NotaCierre) -> OrdenSistema | None:
+        nota, limites = limitar_cierre(nota)
+        avisar_limites(
+            self._publicador,
+            self._registro,
+            nota_id=nota.id,
+            limites=limites,
+            ts=nota.ts,
+        )
         if self._cierres is not None:
             try:
                 self._cierres.guardar_recibido(nota)
@@ -136,8 +162,9 @@ class WorkerCierres(threading.Thread):
         self._publicador = publicador
         self._limite_transcripcion_s = limite_transcripcion_s
         self._reintentos = reintentos_transcripcion
-        self._descargar = descargar if descargar is not None else audio.descargar_audio
+        self._descargar = descargar if descargar is not None else self._descargar_audio
         self._registro = registro
+        self._limites_actuales: list[Limite] | None = None
         self._transcripcion = ThreadPoolExecutor(
             max_workers=1, thread_name_prefix="transcribir-cierre"
         )
@@ -213,12 +240,33 @@ class WorkerCierres(threading.Thread):
         except Exception:
             log.exception("no se pudo registrar el error del cierre %s", nota.id)
 
+    def _descargar_audio(self, nota_id: str, audio_url: str) -> Path:
+        limites = self._limites_actuales
+        return audio.descargar_audio(
+            nota_id,
+            audio_url,
+            al_limitar=limites.append if limites is not None else None,
+        )
+
     def _procesar(self, nota: NotaCierre) -> None:
         ruta: Path | None = None
+        limites: list[Limite] = []
+        self._limites_actuales = limites
         try:
             if nota.audio_url is None:
                 raise RuntimeError(f"cierre {nota.id} sin audio_url")
-            ruta = self._descargar(nota.id, nota.audio_url)
+            try:
+                ruta = self._descargar(nota.id, nota.audio_url)
+            finally:
+                self._limites_actuales = None
+            avisar_limites(
+                self._publicador,
+                self._registro,
+                nota_id=nota.id,
+                limites=limites,
+                ts=nota.ts,
+            )
+            limites = []
             texto: str | None = None
             for _ in range(self._reintentos):
                 texto = audio.transcribir_con_limite(
@@ -237,6 +285,22 @@ class WorkerCierres(threading.Thread):
                 raise RuntimeError(
                     f"no se pudo transcribir el cierre {nota.id} tras "
                     f"{self._reintentos} intentos"
+                )
+            largo_texto = len(texto)
+            texto, recortado = recortar_texto(texto, NOTA_TEXTO_MAX)
+            if recortado:
+                avisar_limites(
+                    self._publicador,
+                    self._registro,
+                    nota_id=nota.id,
+                    limites=[
+                        Limite(
+                            "texto_cierre",
+                            f"{largo_texto}>{NOTA_TEXTO_MAX}",
+                            {"maximo": NOTA_TEXTO_MAX},
+                        )
+                    ],
+                    ts=nota.ts,
                 )
             parte = extraer_parte_cierre(texto)
             orden = self._ordenes.obtener(nota.orden_id)
@@ -258,6 +322,7 @@ class WorkerCierres(threading.Thread):
             log.exception("no se pudo procesar el cierre %s", nota.id)
             self._error_sin_transcripcion(nota)
         finally:
+            self._limites_actuales = None
             if ruta is not None:
                 try:
                     ruta.unlink(missing_ok=True)
