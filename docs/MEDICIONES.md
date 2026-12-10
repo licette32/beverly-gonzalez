@@ -33,7 +33,7 @@ Regla: **solo se reportan números que se midieron**. Todo lo demás va como `SU
 | Nota tormenta-perfecta (parcial, reescalada sobre 100; Ollama `qwen2.5:1.5b`) | **89.9** | MEDIDO |
 | Nota martes-tranquilo (parcial, reescalada sobre 100; Ollama `qwen2.5:1.5b`) | **89.8** | MEDIDO |
 | Nota fuga-sin-enlace (parcial, reescalada sobre 100; Ollama `qwen2.5:1.5b`) | **88.5** | MEDIDO |
-| Nota libre (parcial, reescalada sobre 100; dos corridas, escenario aleatorio; Ollama `qwen2.5:1.5b`) | **74.0 y 80.7** | MEDIDO |
+| Nota libre (~48 h simuladas; dos corridas; escenario aleatorio) (parcial, reescalada sobre 100; Ollama `qwen2.5:1.5b`) | **74.0 y 80.7** | MEDIDO |
 | Nota sin-luz (parcial, reescalada sobre 100; idéntica con LLM apagado; Ollama `qwen2.5:1.5b`) | **69.8** | MEDIDO |
 | Nota ataque (parcial, reescalada sobre 100; 78.0 con LLM apagado; Ollama `qwen2.5:1.5b`) | **68.9** | MEDIDO |
 | D2 Orden adecuada (escenario sin-luz) | **0 %** | MEDIDO (límite de la simulación, F07) |

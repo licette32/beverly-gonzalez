@@ -34,7 +34,7 @@ Motivación medida: con LLM encendido, la llamada bloqueante retrasaba `ordenes`
 | tormenta-perfecta | 89.9 |
 | martes-tranquilo | 89.8 |
 | fuga-sin-enlace | 88.5 |
-| libre | 74.0 y 80.7 (dos corridas; escenario aleatorio) |
+| libre (~48 h simuladas; dos corridas; escenario aleatorio) | 74.0 y 80.7 |
 | sin-luz | 69.8 (idéntica con LLM apagado) |
 | ataque | 68.9 (78.0 con LLM apagado) |
 
