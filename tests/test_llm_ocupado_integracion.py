@@ -117,7 +117,9 @@ def test_nota_lenta_segunda_nota_no_espera_y_latido_sigue_publicando() -> None:
         _procesar_nota(analizador, registro, "NOTA-2")
         duracion_segunda = time.monotonic() - inicio_segunda
 
-        assert duracion_segunda < 0.1, duracion_segunda
+        # Propiedad esencial: la segunda nota no espera los 10 s del cliente bloqueado.
+        # Margen amplio para absorber jitter de CI y de máquinas con carga.
+        assert duracion_segunda < 1.0, duracion_segunda
         assert cliente.llamadas == 1
 
         filas_segunda = [

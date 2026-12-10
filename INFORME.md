@@ -26,7 +26,19 @@ Motivación medida: con LLM encendido, la llamada bloqueante retrasaba `ordenes`
 4. **Respuesta tardía ⇒ `Sugerencias.guardar(...)` + `resultado="tardia_sugerencia"`; nunca modifica una orden**; compatible con `ColaPendientes`/drenaje.
 5. **`Latido` (hilo `latido`, `HEARTBEAT_S`) nunca se bloquea:** hilo independiente; `_pendientes._lock` corto sin retención durante la llamada; `_enlace_ok` no bloqueante; `_valor` traga excepciones; `_salvar_tardia` no reemite. `SondaEnlace` y drenaje también en hilos aparte. `ColaPendientes` persistida `cola_salida`, `drenaje`, E1/E2/E3.
 
-**Resultado corrector (`LLM_HABILITADO=true`):** **E1 100 %, E2 100 %, E3 100 %, nota general 80,1**. (Verificación aislada: `analizar` retorna en ~0,5 s con LLM lento, `hb_ticks` continúa, `sugerencias_tardias=1`.) `python -m pytest tests -q`: **794 passed, 8 skipped, 2 xfailed, 261 subtests passed**.
+**Resultado corrector (`LLM_HABILITADO=true`, Ollama `qwen2.5:1.5b`):** E1 100 %, E2 100 %, E3 100 % (verificación aislada: `analizar` retorna en ~0,5 s con LLM lento, `hb_ticks` continúa, `sugerencias_tardias=1`). Todas las notas de escenario son parciales (cada corrida mide solo los criterios de su escenario y se reescala sobre 100):
+
+| Escenario | Nota |
+|---|---:|
+| contratista | 96.8 |
+| tormenta-perfecta | 89.9 |
+| martes-tranquilo | 89.8 |
+| fuga-sin-enlace | 88.5 |
+| libre | 74.0 y 80.7 (dos corridas; escenario aleatorio) |
+| sin-luz | 69.8 (idéntica con LLM apagado) |
+| ataque | 68.9 (78.0 con LLM apagado) |
+
+`python -m pytest tests -q`: **801 passed, 8 skipped, 2 xfailed, 261 subtests passed**.
 
 ## 3. Mediciones reales
 
@@ -60,7 +72,6 @@ Determinista primero; LLM nunca decide estado/safety/aprobación/cierre; `nivel_
 
 **Límite del escenario de simulación, no del agente:** `sin-luz` `F07-F-201B-4` aparece en `fallas_activas`, pero el `sistema/eventos` guardado no contiene `Escalado` F07 `F-201B`; no hay orden `T-F-CAR`. No se infiere `presion_diferencial`. El evento `Escalado presion_diferencial` sólo se emite si hay lectura válida en `presion_diferencial`, `_fuera` contra `alarma_alta` (`1.5`), `detectar_anomalia`, `_inicio_episodio`, `_registrar_anomalia`, sin `_activos`. `fallas_activas` por sí sola no dispara orden; si la planta/simulación no lleva `F-201B.presion_diferencial` a `alarma_alta`, D2 permanece `0`. **Aceptado como límite del escenario de simulación**, no como fallo de `causas`, `flujo`, `ordenes`, `validar_orden_publicable`, `ordenes_worker`, aprobación ni seguridad. No se fabrica `presion_diferencial` ni orden.
 
-En los escenarios `libre` y `ataque`, la falta de la fila `goteo_empaquetadura` se debe a que `VISION_HABILITADO=false`. Sin visión, el agente no puede analizar la foto y la orden queda en `PendienteAprobacion` por seguridad (`FOTOS_PENDIENTES`). Esto es una decisión de diseño para no aprobar órdenes sin revisión visual, no un error del router.
-El corrector cuenta esta decisión como "mal decidida" en D1, pero prioriza la seguridad.
+En los escenarios `libre` y `ataque` faltó la fila `goteo_empaquetadura` en algunos borradores. La causa no se confirmó. Con el texto verdadero dicho por el operador, el extractor sí crea la fila. El log de NOTA-00030 registra `texto_len=129` frente a 161 caracteres del texto original, lo que sugiere que la transcripción de Whisper difiere. Se amplió el vocabulario por raíces (`empaquetad*`, `prensaestopa*`, `gote*`, `chorre*`, `pierd*`) con tests. `VISION_HABILITADO=false` explica `foto_pendiente` y la retención por `FOTOS_PENDIENTES`, no la fila ausente.
 
 No es fallo de `nivel_de_consulta` ni de `alcance`; E1/E2/E3 no se ven afectados. **No medido:** latencia/costo/acierto nivel 2 más allá de 8,29 s + 34/50 tokens medidos; precios NVIDIA reales; acierto por dataset; RSS por tarea; `novit-agente-1` `novit-ollama-1` `novit-postgres-1`.

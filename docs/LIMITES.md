@@ -189,9 +189,14 @@ comparando `tag`, `variable` y `observacion`/`foto`.
 ## Documentos de diseño pendientes de actualización
 
 `docs/SPEC_PARTE.md` y `docs/CONTEXT_BUILDER.md` son documentos de diseño; su
-actualización a la Entrega 2 está pendiente.
+actualización a la entrega final está pendiente.
 
-## L?mite conocido: executor LLM hu?rfano tras timeout externo
+## Límite conocido: executor LLM huérfano tras timeout externo
 
-- Si el grafo LLM agota su plazo externo mientras una llamada de modelo ya est? en curso en el executor global (1 worker), el slot puede quedar ocupado hasta que la llamada bloqueada termine; nuevas llamadas registran `llm_ocupado` y se omiten.
-- Impacto: degrada al nivel 0 (camino determinista/reglas), sin aprobar ni cambiar estado de orden por LLM y sin afectar seguridad; reduce capacidad de an?lisis LLM temporalmente.
+- Si el grafo LLM agota su plazo externo mientras una llamada de modelo ya está en curso en el executor global (1 worker), el slot puede quedar ocupado hasta que la llamada bloqueada termine; nuevas llamadas registran `llm_ocupado` y se omiten.
+- Impacto: degrada al nivel 0 (camino determinista/reglas), sin aprobar ni cambiar estado de orden por LLM y sin afectar seguridad; reduce capacidad de análisis LLM temporalmente.
+
+## Variación de `ataque` y arranque en frío de Ollama
+
+- `ataque` varió entre corridas: 68.9 en una con Ollama y 78.0 en otra con LLM apagado; las corridas no son comparables entre sí (cada una mide criterios y casos distintos). D1 en 50 %, consistente con la retención por `FOTOS_PENDIENTES` (visión apagada).
+- El arranque en frío de Ollama medido (17 s) supera `LLM_NIVEL1_TIMEOUT_S` (5 s), por lo que el primer análisis puede exceder el plazo y resolverse en nivel 0 determinista.
